@@ -10,7 +10,8 @@
     "refresh_pending": "Pedido enviado",
     "of": "de",
     "render_error": "Este cartão não conseguiu apresentar-se. O detalhe está na consola do navegador.",
-    "inferred_time": "Hora de fim deduzida pela integração: o servidor não a forneceu e o cálculo pode errar."
+    "inferred_time": "Hora de fim deduzida pela integração: o servidor não a forneceu e o cálculo pode errar.",
+    "time_range": "Das {start} às {end}"
   },
   "mode_collecte": {
     "name": "Modo de recolha",
@@ -21,7 +22,8 @@
     "no_modes": "O seletor de modo não propõe nenhum modo. Comunique-o: não é um estado normal.",
     "note": "Voltar ao modo normal pode reiniciar a recolha imediatamente se houver níveis em espera. Nenhuma chamada parte da exibição deste cartão.",
     "note_volatile": "Uma forçagem não sobrevive a um reinício do Home Assistant: o modo volta então ao que indicam as opções da integração.",
-    "show_note": "Mostrar o aviso sob os botões"
+    "show_note": "Mostrar o aviso sob os botões",
+    "modes_label": "Forçar o modo de recolha"
   },
   "editor": {
     "device_id": "Aluno",

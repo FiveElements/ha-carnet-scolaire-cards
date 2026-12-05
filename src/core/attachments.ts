@@ -175,17 +175,82 @@ export interface AttachmentMessages {
  * ouvre l'onglet quand même. Seul un refus **mesuré** retient le document :
  * la sonde peut ajouter un message, elle ne doit jamais retirer un document
  * qui se serait ouvert.
+ *
+ * **Une sonde qui ne répond pas est une sonde qui échoue** : au-delà de
+ * `SONDE_MS`, la requête est abandonnée et la sonde rend `undefined`. Sans
+ * ce plafond, un relais qui ne répond jamais laissait l'onglet blanc ouvert
+ * indéfiniment, sans un mot.
  */
+export const SONDE_MS = 8000;
+
 const joignable = async (url: string): Promise<boolean | undefined> => {
-  const arret = new AbortController();
   try {
-    const reponse = await fetch(url, { signal: arret.signal });
+    const reponse = await fetch(url, { signal: AbortSignal.timeout(SONDE_MS) });
+    // Le corps est abandonné dès l'en-tête reçu : un document lourd n'est pas
+    // lu deux fois. Un corps déjà fermé fait rejeter `cancel`, sans
+    // conséquence.
+    reponse.body?.cancel().catch(() => undefined);
     return reponse.ok;
   } catch {
     return undefined;
-  } finally {
-    arret.abort();
   }
+};
+
+/**
+ * Le plafond de l'appel au service, au-delà duquel la carte renonce.
+ *
+ * Plus long que celui de la sonde : le service doit relire l'instantané et
+ * signer le chemin, et une liaison WebSocket lente le retarde sans qu'il ait
+ * échoué. Mais pas infini : un appel qui ne revient jamais laissait l'onglet
+ * blanc ouvert et la pastille muette.
+ */
+export const SERVICE_MS = 15000;
+
+/** `promesse`, ou un rejet si elle n'a pas abouti dans les `ms` millisecondes. */
+const plafonner = async <T>(promesse: Promise<T>, ms: number): Promise<T> => {
+  let minuterie: ReturnType<typeof setTimeout> | undefined;
+  const delai = new Promise<never>((_, rejeter) => {
+    minuterie = setTimeout(() => {
+      rejeter(new Error('délai dépassé'));
+    }, ms);
+  });
+  try {
+    return await Promise.race([promesse, delai]);
+  } finally {
+    clearTimeout(minuterie);
+  }
+};
+
+/**
+ * Dirige l'onglet vers `url` sans lui transmettre l'adresse de la page
+ * Home Assistant en `Referer`.
+ *
+ * Une balise `<meta name="referrer">` posée dans le document vide de
+ * l'onglet ne suffirait pas : une navigation commandée par
+ * `onglet.location.replace` prend sa politique de référent dans le document
+ * **qui l'appelle** — la page Home Assistant — et non dans celui qu'elle
+ * remplace. Un lien `rel="noreferrer"` créé et activé DANS le document de
+ * l'onglet fait au contraire de ce document la source de la navigation, et
+ * `noreferrer` y retire l'en-tête. Le document vide d'un onglet ouvert par
+ * `window.open('')` est de même origine que la page : on peut y écrire.
+ *
+ * Si ce document n'est pas accessible, l'onglet reçoit l'adresse comme
+ * avant : perdre le document pour retirer un en-tête serait un mauvais
+ * échange.
+ */
+const diriger = (onglet: Window, url: string): void => {
+  try {
+    const doc = onglet.document;
+    const lien = doc.createElement('a');
+    lien.href = url;
+    lien.rel = 'noreferrer noopener';
+    doc.body.append(lien);
+    lien.click();
+    return;
+  } catch {
+    // Document de l'onglet inaccessible : repli ci-dessous.
+  }
+  onglet.location.replace(url);
 };
 
 /**
@@ -201,7 +266,11 @@ const joignable = async (url: string): Promise<boolean | undefined> => {
  *
  * `noopener` ne peut pas se passer à l'ouverture — `window.open` rendrait
  * alors `null`, et on n'aurait plus d'onglet à diriger. On coupe donc le
- * lien à la main, avant d'y écrire quoi que ce soit.
+ * lien à la main, avant d'y écrire quoi que ce soit. Le `Referer` est retiré
+ * de la même façon, au moment de diriger l'onglet (voir `diriger`).
+ *
+ * L'appel est plafonné à `SERVICE_MS` : au-delà, l'onglet blanc est refermé
+ * et la carte dit que la demande n'a pas abouti.
  *
  * L'adresse rendue repasse par `openableUrl`, exactement comme celle d'un
  * attribut : elle vient du serveur, et elle va dans une barre d'adresse.
@@ -222,17 +291,20 @@ export const openAttachment = async (
   if (onglet) onglet.opener = null;
   let message: string;
   try {
-    const reponse = await ctx.callForResponse('carnet_scolaire.get_attachment_url', {
-      device_id: deviceId,
-      key,
-    });
+    const reponse = await plafonner(
+      ctx.callForResponse('carnet_scolaire.get_attachment_url', {
+        device_id: deviceId,
+        key,
+      }),
+      SERVICE_MS
+    );
     const url =
       reponse !== null && typeof reponse === 'object'
         ? openableUrl(champ(reponse, 'url'), origin)
         : undefined;
     if (url !== undefined && onglet) {
       if (messages.unavailable === undefined || (await joignable(url)) !== false) {
-        onglet.location.replace(url);
+        diriger(onglet, url);
         return undefined;
       }
       message = messages.unavailable;

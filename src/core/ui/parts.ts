@@ -7,28 +7,72 @@ export type Tone = 'neutral' | 'ok' | 'warn' | 'problem';
 export const chip = (label: string, tone: Tone = 'neutral'): TemplateResult =>
   html`<span class="chip ${tone === 'neutral' ? '' : tone}">${label}</span>`;
 
-/** État « vide » : l'information EST le vide. Message fourni par la carte. */
+/**
+ * Un titre de carte ou de section, annoncé comme tel aux technologies
+ * d'assistance.
+ *
+ * Un `<div class="title">` se lit comme du texte ordinaire : un lecteur
+ * d'écran ne pouvait pas sauter d'une section à l'autre. De vrais `<h2>` /
+ * `<h3>` et non un `div` à `role="heading"` : la sémantique native ne
+ * dépend d'aucun attribut ARIA, et la crainte qui justifiait le `div` — les
+ * marges et tailles qu'un thème donne aux titres — ne tient pas ici. Le titre
+ * vit dans la racine d'ombre de la carte, que les feuilles de style d'un
+ * thème Home Assistant n'atteignent pas ; seules les valeurs par défaut du
+ * navigateur s'appliquent, et `.title` (styles.ts) les remet à zéro (marge,
+ * graisse, taille), pour un rendu identique à celui du `div`.
+ *
+ * Le niveau : 2 pour le titre de la carte, posé par le socle. Une section
+ * prend `ctx.sectionLevel` — 3 sous un titre de carte, 2 sans lui —, jamais
+ * un 3 écrit en dur : sans titre configuré, des `h3` sans `h2` sauteraient
+ * un niveau.
+ *
+ * Deux gabarits et non une balise calculée : Lit n'admet pas de nom de
+ * balise dynamique dans `html`.
+ */
+export const heading = (level: 2 | 3, content: string | TemplateResult): TemplateResult =>
+  level === 2
+    ? html`<h2 class="title">${content}</h2>`
+    : html`<h3 class="title">${content}</h3>`;
+
 /**
  * Une date en petite page de calendrier : le mois dans un bandeau, le jour
  * dessous. Étroite exprès — elle prend la place d'un intitulé de ligne, et
  * le contenu à côté a besoin de la largeur. `label` est la date en toutes
- * lettres : elle va dans `title` et `aria-label`, puisque deux fragments
- * abrégés ne se lisent pas à voix haute comme une date.
+ * lettres : elle est rendue en texte masqué visuellement (`.visually-hidden`),
+ * puisque deux fragments abrégés ne se lisent pas à voix haute comme une date.
+ *
+ * Un texte masqué et non un `aria-label` : posé sur `<time>`, élément sans
+ * rôle qui l'autorise, l'`aria-label` est ignoré par une partie des lecteurs
+ * d'écran — qui ne lisaient alors rien, les deux fragments étant masqués. Le
+ * `title` est retiré : il ne servait qu'au survol à la souris, et doublait
+ * l'annonce chez les lecteurs qui le lisent.
  */
 export const calendarPage = (
   page: { month: string; day: string },
   label: string,
   datetime: string
 ): TemplateResult =>
-  html`<time class="page-calendrier" datetime=${datetime} title=${label} aria-label=${label}
+  html`<time class="page-calendrier" datetime=${datetime}
+    ><span class="visually-hidden">${label}</span
     ><span class="page-calendrier-mois" aria-hidden="true">${page.month}</span
     ><span class="page-calendrier-jour" aria-hidden="true">${page.day}</span></time
   >`;
 
+/** État « vide » : l'information EST le vide. Message fourni par la carte. */
 export const emptyState = (message: string): TemplateResult =>
   html`<div class="notice">${message}</div>`;
 
-/** État « indisponible » : transitoire, pas une erreur. */
+/**
+ * État « indisponible » : transitoire, pas une erreur.
+ *
+ * Délibérément SANS `role="status"`. Une région vivante insérée déjà pleine
+ * n'est pas annoncée de façon fiable — les lecteurs d'écran n'annoncent que
+ * les changements d'une région qu'ils suivaient déjà. Et quand elle l'est, le
+ * coût est pire que le silence : au redémarrage de Home Assistant, TOUTES les
+ * cartes de la vue passent indisponibles en même temps, donc une rafale
+ * d'annonces identiques. Le texte reste lisible au parcours, ce qui suffit à
+ * un état transitoire. Seul `errorState` garde un rôle annoncé (`alert`).
+ */
 export const unavailableState = (t: Translate): TemplateResult =>
   html`<div class="notice">${t('common.unavailable')}</div>`;
 
@@ -77,9 +121,14 @@ export const sourcesState = (
  * carte disparaît de la page sans un mot — c'est exactement ce qui est arrivé
  * sur une instance réelle, sur deux cartes à la fois. Un message visible vaut
  * mieux qu'un trou dans le tableau de bord.
+ *
+ * `role="alert"` : l'annonce part à l'insertion du nœud. Lit réutilise le
+ * nœud tant que la carte reste dans cet état (même gabarit au même endroit),
+ * donc l'alerte n'est pas répétée à chaque évènement de la maison — elle ne
+ * l'est qu'à la transition.
  */
 export const errorState = (t: Translate): TemplateResult =>
-  html`<div class="notice problem">${t('common.render_error')}</div>`;
+  html`<div class="notice problem" role="alert">${t('common.render_error')}</div>`;
 
 export interface RowOptions {
   primary: string | TemplateResult;
@@ -135,6 +184,12 @@ export interface RowOptions {
    * de séparation au même endroit que les lignes qu'elle coiffe.
    */
   heading?: boolean;
+  /**
+   * `'listitem'` pour une ligne posée dans un conteneur `role="list"` : un
+   * élément de liste ARIA doit avoir ce rôle, sinon la liste est annoncée
+   * vide. Absent, la ligne n'a aucun rôle, comme avant.
+   */
+  role?: 'listitem';
 }
 
 /**
@@ -181,6 +236,7 @@ export const listRow = (o: RowOptions): TemplateResult => {
         o.heading === true ? 'entete' : ''
       }"
       style=${color === undefined ? nothing : `--pronote-subject-color: ${color}`}
+      role=${o.role ?? nothing}
     >
       ${
         o.stacked === true

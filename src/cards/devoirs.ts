@@ -6,11 +6,17 @@ import type {
   RenderCtx,
   Translate,
 } from '../core/types';
-import { chip, emptyState, listRow } from '../core/ui/parts';
+import { chip, emptyState, heading, listRow } from '../core/ui/parts';
 import { listAttr, sortedBy } from '../core/list';
-import { DATE_SEULE, formatDayLabel, parseTimestamp, plainText } from '../core/format';
+import {
+  DATE_SEULE,
+  dayKey,
+  formatDayLabel,
+  parseTimestamp,
+  plainText,
+  shiftDayKey,
+} from '../core/format';
 import { subjectAccent } from '../core/subject-color';
-import { dateTimeFormat } from '../core/intl';
 import { CLE_PIECE, champ, instanceOrigin, openAttachment, openableUrl } from '../core/attachments';
 
 /** Ce qu'on montre selon l'état du devoir. */
@@ -350,14 +356,6 @@ const calendarDayLabel = (
   return formatDayLabel(jour ?? brut, language, timeZone);
 };
 
-const dayKey = (d: Date, timeZone: string): string =>
-  dateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(d);
-
 /**
  * Un devoir est en retard si son échéance (jour calendaire) est strictement
  * avant aujourd'hui **et qu'il n'est pas fait**.
@@ -425,18 +423,6 @@ const isOverdue = (h: Homework, timeZone: string): boolean => {
 };
 
 /**
- * Le jour `n` jours après `cle`, en `AAAA-MM-JJ`.
- *
- * Calculé en UTC sur la date seule, jamais en ajoutant 24 heures à un
- * instant : un passage à l'heure d'été ferait sauter ou doubler un jour.
- */
-const decalerJour = (cle: string, n: number): string => {
-  const d = new Date(`${cle}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-};
-
-/**
  * Le devoir passe-t-il les deux filtres ?
  *
  * Tout se compare en jours calendaires du fuseau de la carte, comme le
@@ -449,7 +435,15 @@ const retenu = (h: Homework, statut: Statut, periode: Periode, timeZone: string)
   const jour = dueDayKey(h.due, timeZone);
   if (jour === undefined) return false;
   const aujourdhui = dayKey(maintenant(), timeZone);
-  const demain = decalerJour(aujourdhui, 1);
+  // `shiftDayKey` calcule en UTC sur la date seule, jamais en ajoutant 24
+  // heures à un instant : un passage à l'heure d'été ferait sauter ou
+  // doubler un jour.
+  const demain = shiftDayKey(aujourdhui, 1);
+  const finDeSemaine = shiftDayKey(aujourdhui, 6);
+  // `aujourdhui` sort de `dayKey`, donc les deux décalages existent ; sans
+  // eux, aucune période datée ne peut être tranchée, et le devoir n'y tombe
+  // pas — même règle que pour une échéance illisible.
+  if (demain === undefined || finDeSemaine === undefined) return false;
   switch (periode) {
     case 'from_today':
       return jour >= aujourdhui;
@@ -457,9 +451,14 @@ const retenu = (h: Homework, statut: Statut, periode: Periode, timeZone: string)
       return jour === demain;
     case 'from_tomorrow':
       return jour >= demain;
+    case 'week':
+      // Aujourd'hui et les six jours suivants.
+      return jour >= aujourdhui && jour <= finDeSemaine;
     default:
-      // 'week' : aujourd'hui et les six jours suivants.
-      return jour >= aujourdhui && jour <= decalerJour(aujourdhui, 6);
+      // Inatteignable : `periode` y vaut `never`, et une période ajoutée au
+      // type sans son `case` casse la compilation ici. La branche existe pour
+      // la règle consistent-return, qui ne sait pas lire l'exhaustivité.
+      return periode;
   }
 };
 
@@ -577,8 +576,9 @@ interface Attachment {
  */
 const refsOf = (value: unknown, origine: string | undefined): Attachment[] | undefined => {
   if (!Array.isArray(value)) return undefined;
+  const items: readonly unknown[] = value;
   const out: Attachment[] = [];
-  for (const item of value) {
+  for (const item of items) {
     if (item === null || typeof item !== 'object') continue;
     const brut = champ(item, 'name');
     const name = typeof brut === 'string' && brut.trim() !== '' ? brut.trim() : undefined;
@@ -617,7 +617,7 @@ const refsOf = (value: unknown, origine: string | undefined): Attachment[] | und
 const nameFromUrl = (href: string): string | undefined => {
   try {
     const segments = new URL(href).pathname.split('/').filter((part) => part !== '');
-    const last = segments[segments.length - 1];
+    const last = segments.at(-1);
     if (last === undefined) return undefined;
     const decoded = decodeURIComponent(last);
     return /\.[A-Za-z0-9]{1,8}$/.test(decoded) ? decoded : undefined;
@@ -728,8 +728,9 @@ const piecesOf = (h: Homework, origine: string | undefined): Attachment[] => {
 
 const attachmentsOf = (value: unknown, origine: string | undefined): Attachment[] => {
   if (!Array.isArray(value)) return [];
+  const items: readonly unknown[] = value;
   const out: Attachment[] = [];
-  for (const item of value) {
+  for (const item of items) {
     if (typeof item === 'string') {
       const trimmed = item.trim();
       if (trimmed === '') continue;
@@ -1043,11 +1044,21 @@ export const SPEC: CardSpec<Config> = {
      *
      * Un échec se dit dans la ligne, sous les pastilles, dans une région
      * `role="status"` que le gabarit rend vide et que Lit ne réécrit pas.
+     * Elle suit la liste des pastilles au lieu d'en faire partie : un enfant
+     * de `role="list"` doit être un élément de liste.
+     *
+     * Une demande à la fois, gardée par `aria-disabled` et non par
+     * `disabled` : ce dernier retirait la pastille de la tabulation pendant
+     * que le focus était dessus, et le lecteur d'écran perdait sa place. Le
+     * navigateur ne bloque donc plus le clic, c'est le gestionnaire qui le
+     * fait.
      */
     const ouvrirPiece = async (cle: string, bouton: HTMLButtonElement): Promise<void> => {
-      const etat = bouton.closest('.devoirs-pieces')?.querySelector('.devoirs-piece-etat');
+      if (bouton.getAttribute('aria-disabled') === 'true') return;
+      const suivant = bouton.closest('.devoirs-pieces')?.nextElementSibling;
+      const etat = suivant?.classList.contains('devoirs-piece-etat') === true ? suivant : undefined;
       if (etat) etat.textContent = '';
-      bouton.disabled = true;
+      bouton.setAttribute('aria-disabled', 'true');
       let message: string | undefined;
       try {
         message = await openAttachment(
@@ -1063,7 +1074,7 @@ export const SPEC: CardSpec<Config> = {
           }
         );
       } finally {
-        bouton.disabled = false;
+        bouton.removeAttribute('aria-disabled');
       }
       if (etat && message !== undefined) etat.textContent = message;
     };
@@ -1347,12 +1358,8 @@ export const SPEC: CardSpec<Config> = {
                         }</span
                       >`;
                     })}
-                    ${
-                      pieces.some((piece) => piece.key !== undefined && appareil !== '')
-                        ? html`<span class="devoirs-piece-etat" role="status"></span>`
-                        : ''
-                    }
-                  </span>`
+                  </span
+                  ><span class="devoirs-piece-etat" role="status"></span>`
                 : ''
             }`;
       return html`
@@ -1362,22 +1369,37 @@ export const SPEC: CardSpec<Config> = {
           // colonne de matière le comprimait à 132 pixels sur une carte de
           // 420. Le bloc lui rend toute la largeur.
           stacked: true,
+          role: 'listitem',
           accent: accent ?? null,
-          primary: html`
-            ${
-              writable && h.id
-                ? html`<input
+          // La case est enveloppée d'un `label` qui ne contient QU'ELLE : la
+          // règle `.devoirs-fait` (styles.ts) lui donne une cible de 24 × 24
+          // au minimum, là où la case seule faisait une douzaine de pixels,
+          // sous le minimum de la règle WCAG 2.5.8. Le titre reste HORS du
+          // label : englobé, toucher l'intitulé pour le lire cochait le devoir
+          // — une écriture `todo.update_item` déclenchée par un geste de
+          // lecture. Son nom accessible est posé à part, avec la matière ET
+          // l'échéance : le titre de ligne n'en dit qu'une des deux selon le
+          // groupement, et une liste de cases toutes nommées « Maths » ne
+          // dit pas laquelle on coche.
+          primary:
+            writable && h.id
+              ? html`<label class="devoirs-fait"
+                  ><input
                     type="checkbox"
+                    aria-label=${[
+                      h.subject ?? ctx.t('devoirs.name'),
+                      dateLisible ? ctx.t('devoirs.due', { date: dateLisible }) : '',
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
                     .checked=${h.done === true}
                     @change=${(event: Event): void => {
                       const target = event.currentTarget;
                       if (target instanceof HTMLInputElement) void toggle(h, target);
                     }}
-                  />`
-                : ''
-            }
-            ${titreLigne}
-          `,
+                  /></label
+                >${titreLigne}`
+              : titreLigne,
           // Le texte simple publié par l'intégration s'il existe, sinon
           // l'énoncé HTML dévêtu ici — jamais injecté. Replié seulement s'il
           // dépasse vraiment, et suivi de ses pièces jointes : voir plus haut.
@@ -1422,22 +1444,22 @@ export const SPEC: CardSpec<Config> = {
     const groups = groupOf(limited, by, ctx.timeZone, ctx.language);
     const out: (TemplateResult | string)[] = [overdueBanner, nextDue];
     for (const g of groups) {
-      // `role="heading"` et un niveau : sans ça, les sept intertitres d'une
-      // carte groupée par jour étaient sept `div` de texte nu, et un lecteur
-      // d'écran ne pouvait pas sauter d'un jour au suivant — il traversait les
-      // vingt énoncés en linéaire. Mesuré : sept intertitres, zéro titre.
+      // Un vrai titre : sans ça, les sept intertitres d'une carte groupée par
+      // jour étaient sept `div` de texte nu, et un lecteur d'écran ne pouvait
+      // pas sauter d'un jour au suivant — il traversait les vingt énoncés en
+      // linéaire. Mesuré : sept intertitres, zéro titre.
       //
-      // Niveau 3, parce que le titre de la carte est le niveau au-dessus et
-      // qu'une vue Home Assistant porte déjà son propre titre. Un `h3` réel
-      // aurait été préférable, mais la classe `title` porte les styles
-      // d'en-tête de carte : changer la balise ici sans toucher à la feuille
-      // partagée aurait donné des marges de titre HTML par-dessus. Le rôle
-      // règle la sémantique sans rien changer à la peinture.
-      out.push(html`<div class="title" role="heading" aria-level="3">${g.label}</div>`);
-      // Les lignes d'un jour ne sont plus enveloppées. L'enveloppe existait
-      // pour leur faire partager une colonne de matière de largeur unique ;
-      // il n'y a plus de colonne de matière, la matière titre son bloc.
-      out.push(html`${g.items.map((h) => rowFor(h))}`);
+      // Le niveau vient du socle (`ctx.sectionLevel`) : 3 sous le titre de la
+      // carte, 2 quand elle n'en a pas, pour ne jamais sauter de niveau.
+      // `.title` remet à zéro les marges et la graisse du `h2`/`h3` : la
+      // peinture reste celle de l'ancien `div`.
+      out.push(heading(ctx.sectionLevel, g.label));
+      // Les lignes d'un groupe sont enveloppées dans un conteneur
+      // `role="list"` : un lecteur d'écran annonce le nombre de devoirs du
+      // groupe et peut sauter au suivant. L'ancienne enveloppe, retirée,
+      // servait à partager une colonne de matière ; celle-ci ne porte que la
+      // sémantique.
+      out.push(html`<div role="list">${g.items.map((h) => rowFor(h))}</div>`);
     }
 
     out.push(noteFichiers);

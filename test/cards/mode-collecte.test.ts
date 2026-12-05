@@ -56,7 +56,9 @@ const avecSelecteur = (courant = 'normal', options: unknown = ['normal', 'quiet_
 const boutons = (el: HTMLElement) =>
   [...(el.shadowRoot?.querySelectorAll('button') ?? [])].map((b) => ({
     libelle: b.textContent?.trim() ?? '',
-    eteint: b.disabled,
+    // Aucun bouton de mode n'est plus `disabled` : le mode actif reste
+    // focalisable, c'est `aria-pressed` qui le distingue.
+    eteint: b.disabled || b.getAttribute('aria-disabled') === 'true',
     enfonce: b.getAttribute('aria-pressed'),
   }));
 
@@ -127,17 +129,42 @@ describe('carte mode de collecte — sans le sélecteur, elle le dit', () => {
 });
 
 describe('carte mode de collecte — avec le sélecteur, le contrat', () => {
-  it('rend un bouton par mode, le mode courant éteint et marqué', async () => {
-    // Une interface qui laisse cliquer sans effet est une interface qui ment :
-    // le mode déjà en vigueur ne se re-sélectionne pas. `aria-pressed` dit la
-    // même chose au lecteur d'écran, que le grisé seul ne dirait pas.
+  it('rend un bouton par mode, le mode courant enfoncé mais pas éteint', async () => {
+    // Le mode en vigueur était `disabled` : il sortait alors de la
+    // tabulation, et une partie des lecteurs d'écran le taisait — l'information
+    // même de la carte disparaissait du parcours au clavier. Il reste actif,
+    // et `aria-pressed` dit qu'il est enfoncé.
     const el = await monter({}, avecSelecteur('normal'));
     expect(boutons(el)).toEqual([
-      { libelle: 'Normal', eteint: true, enfonce: 'true' },
+      { libelle: 'Normal', eteint: false, enfonce: 'true' },
       { libelle: 'Heures calmes', eteint: false, enfonce: 'false' },
     ]);
     // Et la phrase d'indisponibilité a disparu.
     expect(text(el)).not.toContain('ne propose pas encore');
+  });
+
+  it('n’appelle rien quand on clique le mode déjà en vigueur', async () => {
+    const hass = avecSelecteur('normal');
+    const spy = vi.fn().mockResolvedValue(undefined);
+    hass.callService = spy;
+    const el = await monter({}, hass);
+    const actif = el.shadowRoot?.querySelector('button[aria-pressed="true"]');
+    expect(actif?.textContent?.trim()).toBe('Normal');
+    if (actif instanceof HTMLButtonElement) actif.click();
+    await el.updateComplete;
+    expect(spy).not.toHaveBeenCalled();
+    // Appariement positif : l'autre mode, lui, appelle bien le service.
+    el.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-pressed="false"]')?.click();
+    await el.updateComplete;
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('range les boutons dans un groupe nommé', async () => {
+    const el = await monter({}, avecSelecteur('normal'));
+    const groupe = el.shadowRoot?.querySelector('[role="group"]');
+    expect(groupe?.classList.contains('mode-groupe')).toBe(true);
+    expect(groupe?.getAttribute('aria-label')).toBe('Forcer le mode de collecte');
+    expect(groupe?.querySelectorAll('button')).toHaveLength(2);
   });
 
   it('prend la liste des modes sur ENTITÉ et non dans une constante de carte', async () => {

@@ -606,3 +606,32 @@ describe('carte vie-scolaire', () => {
     expect(t).toContain('1 h 30');
   });
 });
+
+describe('carte vie-scolaire — accessibilité', () => {
+  it('annonce chaque section par un titre de niveau 2 sans titre de carte, suivi de sa liste', async () => {
+    const el = await mountCard('carnet-scolaire-vie-scolaire', { device_id: 'dev_enfant' }, full());
+    const titres = [...(el.shadowRoot?.querySelectorAll('h2, h3') ?? [])];
+    expect(titres.map((t) => t.textContent?.trim())).toEqual(['Absences', 'Retards', 'Punitions']);
+    expect(titres.every((t) => t.tagName === 'H2' && t.classList.contains('title'))).toBe(true);
+    // Chaque titre est suivi de la liste de sa section, une ligne par élément.
+    for (const t of titres) {
+      const liste = t.nextElementSibling;
+      expect(liste?.getAttribute('role')).toBe('list');
+      const lignes = [...(liste?.children ?? [])];
+      expect(lignes.length).toBe(1);
+      expect(lignes.every((l) => l.getAttribute('role') === 'listitem')).toBe(true);
+    }
+  });
+
+  it('passe les sections au niveau 3 sous un titre de carte en h2', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-vie-scolaire',
+      { device_id: 'dev_enfant', title: 'Vie scolaire' },
+      full()
+    );
+    const h2 = [...(el.shadowRoot?.querySelectorAll('h2') ?? [])];
+    expect(h2.map((t) => t.textContent?.trim())).toEqual(['Vie scolaire']);
+    const h3 = [...(el.shadowRoot?.querySelectorAll('h3') ?? [])];
+    expect(h3.map((t) => t.textContent?.trim())).toEqual(['Absences', 'Retards', 'Punitions']);
+  });
+});

@@ -518,3 +518,52 @@ describe('carte emploi-du-temps', () => {
     expect(text(el)).toContain('Maths');
   });
 });
+
+describe('carte emploi-du-temps — accessibilité', () => {
+  it('pose les créneaux du jour en liste, chaque cours en élément', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-emploi-du-temps',
+      { device_id: 'dev_enfant' },
+      day({ lessons })
+    );
+    const listes = [...(el.shadowRoot?.querySelectorAll('[role="list"]') ?? [])];
+    expect(listes).toHaveLength(1);
+    const lignes = [...(listes[0]?.children ?? [])];
+    expect(lignes).toHaveLength(3);
+    expect(lignes.every((l) => l.getAttribute('role') === 'listitem')).toBe(true);
+    expect(lignes[0]?.textContent).toContain('Maths');
+  });
+
+  it('en semaine, un titre de niveau 3 par jour, chacun suivi de sa liste', async () => {
+    const semaine = [
+      ...lessons,
+      { subject: 'Physique', start: '2026-09-09T08:00:00+02:00', end: '2026-09-09T09:00:00+02:00' },
+    ];
+    const el = await mountCard(
+      'carnet-scolaire-emploi-du-temps',
+      { device_id: 'dev_enfant', range: 'week' },
+      makeHass([
+        {
+          key: 'sensor:timetable_week',
+          entity_id: 'sensor.abc_emploi_du_temps_de_la_semaine',
+          device: 'dev_enfant',
+          state: '4',
+          attributes: { lessons: semaine },
+        },
+        {
+          key: 'sensor:lessons_today',
+          entity_id: 'sensor.abc_cours_du_jour',
+          device: 'dev_enfant',
+          state: '3',
+          attributes: { lessons },
+        },
+      ])
+    );
+    // Sans titre de carte, les sections sont des h2 (RenderCtx.sectionLevel).
+    const titres = [...(el.shadowRoot?.querySelectorAll('h2.title, h3.title') ?? [])];
+    expect(titres).toHaveLength(2);
+    expect(titres.every((t) => t.tagName === 'H2')).toBe(true);
+    expect(titres.map((t) => t.nextElementSibling?.getAttribute('role'))).toEqual(['list', 'list']);
+    expect(titres[1]?.nextElementSibling?.textContent).toContain('Physique');
+  });
+});
