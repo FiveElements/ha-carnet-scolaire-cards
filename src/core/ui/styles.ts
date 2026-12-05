@@ -360,12 +360,21 @@ export const sharedStyles = css`
     display: inline-block;
     max-width: 100%;
     overflow-wrap: anywhere;
+    flex-shrink: 0;
     border-radius: 12px;
     padding: 2px 10px;
     /* Plancher a 11px : sous .secondary, 0.8em rendait 10px. */
     font-size: max(0.8em, 11px);
     background: var(--secondary-background-color);
     color: var(--secondary-text-color);
+  }
+  /* Une pastille d'etat (en retard, justifiee, annule) ne porte que des mots
+     courts : coupee n'importe ou, elle s'eclatait lettre par lettre dans une
+     colonne etroite. Seules les pastilles de piece jointe, qui portent un nom
+     de fichier sans espace, gardent la coupure libre. */
+  .chip:not(.chip-lien):not(.chip-demande) {
+    overflow-wrap: normal;
+    white-space: nowrap;
   }
   /* Les trois tons : un fond TEINTE et un texte du ton fondu vers la couleur
      de texte du theme -- plus un aplat sature portant du blanc.
@@ -834,6 +843,22 @@ export const sharedStyles = css`
      aussi bien sur un telephone que dans une colonne etroite d'un grand
      ecran, et c'est la largeur de la carte qui compte. */
   @container carte (max-width: 320px) {
+    /* Sous 320 px, une ligne a trois parties (intitule, texte, date) n'a plus
+       la place de les tenir cote a cote : sans retour a la ligne, le
+       navigateur les comprimait toutes et les coupait lettre par lettre
+       (mesure sur une instance dans une grille a trois colonnes, 157 px).
+       Chaque partie passe a la ligne entiere plutot que de se ratatiner. */
+    .row,
+    .row.empile > .empile-tete {
+      flex-wrap: wrap;
+      row-gap: 2px;
+    }
+    /* Un intitule (ANGLAIS LV1) ne se coupe qu'entre ses mots : coupe
+       n'importe ou, il cedait la place a sa pastille voisine lettre par
+       lettre. break-word ne coupe un mot que s'il depasse seul la ligne. */
+    .row .primary {
+      overflow-wrap: break-word;
+    }
     .jour-ligne {
       grid-template-columns: 3.6em 4px 1fr;
       gap: 6px;
