@@ -10,7 +10,8 @@
     "refresh_pending": "Solicitud enviada",
     "of": "de",
     "render_error": "Esta tarjeta no ha podido mostrarse. El detalle está en la consola del navegador.",
-    "inferred_time": "Hora de fin deducida por la integración: el servidor no la facilitó y el cálculo puede equivocarse."
+    "inferred_time": "Hora de fin deducida por la integración: el servidor no la facilitó y el cálculo puede equivocarse.",
+    "time_range": "De {start} a {end}"
   },
   "mode_collecte": {
     "name": "Modo de recogida",
@@ -21,7 +22,8 @@
     "no_modes": "El selector de modo no propone ningún modo. Comuníquelo: no es un estado normal.",
     "note": "Volver al modo normal puede reanudar la recogida de inmediato si hay niveles en espera. Ninguna llamada parte de la visualización de esta tarjeta.",
     "note_volatile": "Un forzado no sobrevive a un reinicio de Home Assistant: el modo vuelve entonces a lo que indican las opciones de la integración.",
-    "show_note": "Mostrar el aviso bajo los botones"
+    "show_note": "Mostrar el aviso bajo los botones",
+    "modes_label": "Forzar el modo de recogida"
   },
   "editor": {
     "device_id": "Alumno",

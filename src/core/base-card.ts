@@ -14,7 +14,7 @@ import type {
   Translate,
 } from './types';
 import { sharedStyles } from './ui/styles';
-import { errorState, missingState, unavailableState } from './ui/parts';
+import { errorState, heading, missingState, unavailableState } from './ui/parts';
 import { localize } from '../localize';
 import { dateTimeFormat } from './intl';
 
@@ -177,7 +177,7 @@ const writeGuard = (deviceId: string | undefined, at: number): void => {
 
 export function makeCardClass(spec: CardSpec): CustomElementConstructor {
   class CarnetCardBase extends LitElement {
-    static styles = sharedStyles;
+    static override styles = sharedStyles;
 
     @property({ attribute: false }) hass?: HomeAssistant;
     @state() private config?: CarnetCardConfig;
@@ -197,7 +197,7 @@ export function makeCardClass(spec: CardSpec): CustomElementConstructor {
     private resolved = new Map<EntityKey, string>();
     // Langue de Home Assistant, jamais un repli français codé en dur — sauf
     // en setConfig, où hass n'est pas encore posé (voir cette méthode).
-    private t: Translate = (path, vars) => localize(path, vars, this.hass?.language);
+    private readonly t: Translate = (path, vars) => localize(path, vars, this.hass?.language);
 
     // Mémoïse le balayage du registre (Object.values(hass.entities).filter(...))
     // sur l'identité de hass.entities ET hass.devices, partagé avec
@@ -206,18 +206,31 @@ export function makeCardClass(spec: CardSpec): CustomElementConstructor {
     // si le registre lui-même a changé. resolveEntities consulte les deux
     // (via resolveDevice) : oublier devices rendrait une résolution périmée
     // quand un appareil apparaît/disparaît.
-    private resolveCache = createResolveCache();
+    private readonly resolveCache = createResolveCache();
 
-    connectedCallback(): void {
+    // Repeint au retour d'un onglet masqué. Les navigateurs ralentissent ou
+    // suspendent les minuteries d'un onglet en arrière-plan : sans ce
+    // déclencheur, une carte à compte à rebours restait figée sur l'heure du
+    // départ jusqu'au prochain tour, jusqu'à `tickMs` plus tard.
+    private readonly onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') this.tick++;
+    };
+
+    override connectedCallback(): void {
       super.connectedCallback();
       if (spec.tickMs !== undefined) {
         this.tickTimer = setInterval(() => {
           this.tick++;
         }, spec.tickMs);
+        document.addEventListener('visibilitychange', this.onVisibilityChange);
+        // Une carte rattachée (changement de vue, carte repliée puis
+        // dépliée) gardait le rendu de son détachement, potentiellement
+        // vieux de plusieurs heures, jusqu'au premier tour de la minuterie.
+        this.tick++;
       }
     }
 
-    disconnectedCallback(): void {
+    override disconnectedCallback(): void {
       super.disconnectedCallback();
       // Une fuite d'intervalle sur un tableau de bord ouvert en permanence
       // est un vrai défaut : la minuterie ne doit jamais survivre à la carte.
@@ -225,6 +238,7 @@ export function makeCardClass(spec: CardSpec): CustomElementConstructor {
         clearInterval(this.tickTimer);
         this.tickTimer = undefined;
       }
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
 
     setConfig(config: CarnetCardConfig): void {
@@ -285,7 +299,12 @@ export function makeCardClass(spec: CardSpec): CustomElementConstructor {
      * sans ce déclencheur, elle ne se repeindrait jamais. Même chose pour
      * `devices`, qui alimente la branche « appareil introuvable ».
      */
-    protected shouldUpdate(changed: PropertyValues): boolean {
+    // `PropertyValues<this>` type `get('hass')` (plus d'`any`), mais ses
+    // clés se limitent à `keyof this`, qui exclut les membres privés : le
+    // `Map` de base rend à `has` les clés privées (`config`, `tick`...).
+    protected override shouldUpdate(
+      changed: PropertyValues<this> & Map<PropertyKey, unknown>
+    ): boolean {
       if (!this.hasUpdated) return true;
       // Ces changements locaux doivent toujours repeindre, qu'ils
       // s'accompagnent ou non d'un changement de `hass` : la config, un
@@ -301,8 +320,7 @@ export function makeCardClass(spec: CardSpec): CustomElementConstructor {
         return true;
       }
       if (!changed.has('hass')) return true;
-      const oldHass = changed.get('hass');
-      const hass = this.hass;
+      const oldHass = changed.get('hass');      const hass = this.hass;
       if (
         !hass ||
         typeof oldHass !== 'object' ||
@@ -343,7 +361,7 @@ export function makeCardClass(spec: CardSpec): CustomElementConstructor {
       return this.resolveCache.resolve(hass, config.device_id, spec.scope, keys, config.entities);
     }
 
-    protected render(): TemplateResult | typeof nothing {
+    protected override render(): TemplateResult | typeof nothing {
       const hass = this.hass;
       const config = this.config;
       if (!hass || !config) return nothing;
@@ -412,7 +430,7 @@ export function makeCardClass(spec: CardSpec): CustomElementConstructor {
       const title = this.config?.title;
       return html`
         <ha-card>
-          ${title ? html`<div class="title">${title}</div>` : ''}
+          ${title ? heading(2, title) : ''}
           <div class="body">${body}</div>
         </ha-card>
       `;
@@ -466,6 +484,9 @@ export function makeCardClass(spec: CardSpec): CustomElementConstructor {
         language: hass.language,
         timeZone: resolveTimeZone(hass),
         deviceName: device?.name_by_user ?? device?.name ?? '',
+        // Même condition que `frame`, qui ne pose le h2 que si le titre est
+        // non vide : les deux ne peuvent pas se contredire.
+        sectionLevel: config.title ? 3 : 2,
         entityId: (k) => this.resolved.get(k),
         entity: (k) => this.entityFor(k),
         status: (k): EntityStatus => {

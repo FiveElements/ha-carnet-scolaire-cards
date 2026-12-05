@@ -1,7 +1,7 @@
 import { html, type TemplateResult } from 'lit';
 import type { CardSpec, EntityKey, CarnetCardConfig, RenderCtx } from '../core/types';
 import { durationToMinutes, formatDuration, formatRelative, formatTimeWithDay } from '../core/format';
-import { chip, listRow } from '../core/ui/parts';
+import { chip, heading, listRow } from '../core/ui/parts';
 import { listAttr } from '../core/list';
 
 interface Config extends CarnetCardConfig {
@@ -121,7 +121,7 @@ export const SPEC: CardSpec<Config> = {
       const byTier = ctx.attr<Record<string, number>>(CALLS, 'by_tier') ?? {};
       const tiers = Object.entries(byTier);
       if (tiers.length > 0) {
-        out.push(html`<div class="title">${ctx.t('limiteur.by_tier')}</div>`);
+        out.push(heading(ctx.sectionLevel, ctx.t('limiteur.by_tier')));
         for (const [tier, n] of tiers) {
           out.push(listRow({ primary: tier, trailing: String(n) }));
         }
@@ -133,7 +133,7 @@ export const SPEC: CardSpec<Config> = {
         listRow({
           primary: ctx.t('limiteur.last_collection'),
           secondary: ctx.attr<string>(LAST, 'tier'),
-          trailing: formatRelative(ctx.entity(LAST)?.state, lang),
+          trailing: formatRelative(ctx.entity(LAST)?.state, lang, ctx.timeZone),
         })
       );
     }
@@ -201,7 +201,7 @@ export const SPEC: CardSpec<Config> = {
           secondary: detail,
           // Une échéance en retard n'a plus rien à dire en relatif : c'est le
           // retard lui-même qui porte l'information, déjà dans `secondary`.
-          trailing: overdue ? undefined : formatRelative(ctx.entity(NEXT)?.state, lang),
+          trailing: overdue ? undefined : formatRelative(ctx.entity(NEXT)?.state, lang, ctx.timeZone),
         })
       );
     }
@@ -264,7 +264,10 @@ export const SPEC: CardSpec<Config> = {
     if (ctx.config.show_refresh) {
       // Un boost est plafonné à un par palier et par intervalle : le bouton se
       // grise après appel, parce qu'une interface qui laisse cliquer sans
-      // effet est une interface qui ment. L'appel ne part jamais d'ici — il
+      // effet est une interface qui ment. Grisé par `aria-disabled` et non par
+      // `disabled` : ce dernier retirait le bouton de la tabulation au moment
+      // même où le focus était dessus, et le lecteur d'écran perdait sa
+      // position. Le gestionnaire vérifie donc l'attribut lui-même. L'appel ne part jamais d'ici — il
       // ne part que depuis ce gestionnaire de clic, jamais depuis render.
       // `aria-describedby` relie le bouton à la note explicative ci-dessous :
       // sans ça, rien ne dit au lecteur d'écran — ni à l'œil qui ne lit pas
@@ -272,9 +275,13 @@ export const SPEC: CardSpec<Config> = {
       out.push(html`
         <div class="row">
           <button
-            ?disabled=${ctx.refreshCoolingDown}
+            aria-disabled=${ctx.refreshCoolingDown ? 'true' : 'false'}
             aria-describedby="limiteur-refresh-note"
-            @click=${() => {
+            @click=${(event: Event) => {
+              const bouton = event.currentTarget;
+              if (bouton instanceof HTMLElement && bouton.getAttribute('aria-disabled') === 'true') {
+                return;
+              }
               void ctx.refresh(ctx.config.refresh_tier);
             }}
           >

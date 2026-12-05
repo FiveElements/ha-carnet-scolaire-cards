@@ -186,16 +186,26 @@ export const SPEC: CardSpec<Config> = {
         out.push(html`<div class="notice problem">${ctx.t('mode_collecte.no_modes')}</div>`);
       } else {
         const target = ctx.entityId(MODE);
+        // Le mode en vigueur n'est plus `disabled` : un bouton désactivé sort
+        // de la tabulation et une partie des lecteurs d'écran le tait, si bien
+        // que le mode actif — l'information même de la carte — disparaissait
+        // du parcours au clavier. Il reste focalisable, `aria-pressed` dit
+        // qu'il est enfoncé, et le cliquer n'appelle rien : le gestionnaire
+        // l'écarte. Le groupe porte un nom pour qu'on sache de quoi ces
+        // boutons sont les choix.
         out.push(html`
           <div class="row">
+            <div role="group" class="mode-groupe" aria-label=${ctx.t('mode_collecte.modes_label')}>
             ${modes.map(
               (mode) =>
                 html`<button
-                  ?disabled=${mode === current || target === undefined}
+                  aria-disabled=${target === undefined ? 'true' : 'false'}
                   aria-pressed=${mode === current ? 'true' : 'false'}
                   @click=${() => {
-                    // L'appel ne part QUE d'ici, jamais de `render`.
-                    if (target !== undefined) {
+                    // L'appel ne part QUE d'ici, jamais de `render`. Le mode
+                    // déjà en vigueur ne se re-sélectionne pas : l'appel ne
+                    // changerait rien et coûterait un aller-retour au service.
+                    if (mode !== current && target !== undefined) {
                       ctx
                         .callService('select.select_option', { option: mode }, { entity_id: target })
                         .catch(() => {
@@ -211,6 +221,7 @@ export const SPEC: CardSpec<Config> = {
                   ${labelOf(mode, 'mode_collecte.mode_')}
                 </button>`
             )}
+            </div>
           </div>
         `);
       }

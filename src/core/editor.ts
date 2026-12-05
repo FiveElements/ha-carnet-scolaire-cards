@@ -8,25 +8,47 @@ import { sharedStyles } from './ui/styles';
 import { localize } from '../localize';
 
 export class CarnetCardEditor extends LitElement {
-  static styles = sharedStyles;
+  static override styles = sharedStyles;
 
   @property({ attribute: false }) hass?: HomeAssistant;
   @property({ attribute: false }) spec?: CardSpec;
   @state() private config?: CarnetCardConfig;
 
-  private t: Translate = (path, vars) => localize(path, vars, this.hass?.language);
+  private readonly t: Translate = (path, vars) => localize(path, vars, this.hass?.language);
 
   // Le même mécanisme que la carte (voir base-card.ts), avec son propre
   // cache : sans lui, l'éditeur
   // rebalaierait tout le registre (Object.values(hass.entities)) à chaque
   // mise à jour d'état de la maison tant qu'il reste ouvert.
-  private resolveCache = createResolveCache();
+  private readonly resolveCache = createResolveCache();
 
   setConfig(config: CarnetCardConfig): void {
     this.config = config;
   }
 
+  // Le schéma ne dépend que de la configuration, de la langue et de la carte.
+  // Le recréer à chaque rendu — donc à chaque objet `hass` neuf, à chaque
+  // évènement de la maison tant que l'éditeur est ouvert — donnait à
+  // `ha-form` un tableau neuf qu'il reconstruisait entièrement.
+  private schemaMemo?: {
+    config: CarnetCardConfig;
+    language: string | undefined;
+    spec: CardSpec | undefined;
+    schema: HaFormSchema[];
+  };
+
   private formSchema(config: CarnetCardConfig): HaFormSchema[] {
+    const language = this.hass?.language;
+    const memo = this.schemaMemo;
+    if (memo?.config === config && memo.language === language && memo.spec === this.spec) {
+      return memo.schema;
+    }
+    const schema = this.buildSchema(config);
+    this.schemaMemo = { config, language, spec: this.spec, schema };
+    return schema;
+  }
+
+  private buildSchema(config: CarnetCardConfig): HaFormSchema[] {
     return [
       {
         name: 'device_id',
@@ -81,7 +103,7 @@ export class CarnetCardEditor extends LitElement {
     return value === path ? undefined : value;
   };
 
-  protected render(): TemplateResult | typeof nothing {
+  protected override render(): TemplateResult | typeof nothing {
     const hass = this.hass;
     const config = this.config;
     const spec = this.spec;
@@ -99,7 +121,7 @@ export class CarnetCardEditor extends LitElement {
     `;
   }
 
-  private valueChanged = (ev: CustomEvent<{ value?: CarnetCardConfig }>): void => {
+  private readonly valueChanged = (ev: CustomEvent<{ value?: CarnetCardConfig }>): void => {
     const value = ev.detail?.value;
     if (!value) return;
     // ha-form remonte l'objet complet : remplacer, pas fusionner, sinon un

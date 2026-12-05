@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   compareInstants,
+  dayKey,
+  dayNumber,
+  shiftDayKey,
   formatTimeWithDay,
   durationToMinutes,
   formatCalendarPage,
@@ -70,6 +73,11 @@ describe('formatTime', () => {
   it('rend une chaîne vide pour une date absente', () => {
     expect(formatTime(undefined, 'fr', TZ)).toBe('');
   });
+  it('écrit minuit « 00 », jamais « 24 », même dans une langue à cycle de 12 h', () => {
+    // `hour12: false` laissait certains moteurs choisir le cycle h24 en anglais.
+    expect(formatTime('2026-09-08T00:05:00+02:00', 'en', TZ)).toBe('00:05');
+    expect(formatTime('2026-09-08T00:05:00+02:00', 'fr', TZ)).toBe('00:05');
+  });
 });
 
 describe('formatDayLabel', () => {
@@ -96,20 +104,101 @@ describe('formatDayLabel', () => {
 describe('formatRelative', () => {
   const now = new Date('2026-09-08T08:00:00+02:00');
   it('rend « dans 30 min » pour une échéance proche', () => {
-    expect(formatRelative('2026-09-08T08:30:00+02:00', 'fr', now)).toBe('dans 30 min');
+    expect(formatRelative('2026-09-08T08:30:00+02:00', 'fr', TZ, now)).toBe('dans 30 min');
   });
   it('rend « dans 2 h » au-delà de l’heure', () => {
-    expect(formatRelative('2026-09-08T10:00:00+02:00', 'fr', now)).toBe('dans 2 h');
+    expect(formatRelative('2026-09-08T10:00:00+02:00', 'fr', TZ, now)).toBe('dans 2 h');
   });
   it('rend « il y a 15 min » pour le passé', () => {
-    expect(formatRelative('2026-09-08T07:45:00+02:00', 'fr', now)).toBe('il y a 15 min');
+    expect(formatRelative('2026-09-08T07:45:00+02:00', 'fr', TZ, now)).toBe('il y a 15 min');
   });
   it('rend « maintenant » sous la minute', () => {
-    expect(formatRelative('2026-09-08T08:00:30+02:00', 'fr', now)).toBe('maintenant');
+    expect(formatRelative('2026-09-08T08:00:30+02:00', 'fr', TZ, now)).toBe('maintenant');
   });
   it('dérive le mot « maintenant » de la langue plutôt que de le figer en français', () => {
     // Chaîne relevée en exécutant Intl.RelativeTimeFormat('it', ...) plutôt que devinée.
-    expect(formatRelative('2026-09-08T08:00:30+02:00', 'it', now)).toBe('ora');
+    expect(formatRelative('2026-09-08T08:00:30+02:00', 'it', TZ, now)).toBe('ora');
+  });
+
+  describe('au-delà de la journée, des jours civils dans le fuseau', () => {
+    it('compte deux jours du samedi 23 h au lundi 8 h 30, et non un', () => {
+      // 33 h 30 d'écart : arrondi en tranches de 24 h, c'était « dans 1 j ».
+      const samedi = new Date('2026-09-12T23:00:00+02:00');
+      expect(formatRelative('2026-09-14T08:30:00+02:00', 'fr', TZ, samedi)).toBe('après-demain');
+    });
+
+    it('dit « demain » et « hier » plutôt que « dans 1 j » et « il y a 1 j »', () => {
+      const lundi = new Date('2026-09-14T12:00:00+02:00');
+      expect(formatRelative('2026-09-15T12:00:00+02:00', 'fr', TZ, lundi)).toBe('demain');
+      expect(formatRelative('2026-09-13T12:00:00+02:00', 'fr', TZ, lundi)).toBe('hier');
+    });
+
+    it('garde les nombres au-delà de deux jours', () => {
+      const lundi = new Date('2026-09-14T12:00:00+02:00');
+      expect(formatRelative('2026-09-18T12:00:00+02:00', 'fr', TZ, lundi)).toBe('dans 4 j');
+    });
+
+    it('compte juste au passage à l’heure d’hiver (25 octobre 2026, Paris)', () => {
+      // 26 h d'écart, mais deux jours du calendrier : samedi soir → lundi 0 h 30.
+      const samedi = new Date('2026-10-24T23:30:00+02:00');
+      expect(formatRelative('2026-10-26T00:30:00+01:00', 'fr', TZ, samedi)).toBe('après-demain');
+    });
+
+    it('compte juste au passage à l’heure d’été (29 mars 2026, Paris)', () => {
+      // 46 h d'écart, arrondies à deux jours, pour le lendemain seulement.
+      const samedi = new Date('2026-03-28T00:30:00+01:00');
+      expect(formatRelative('2026-03-29T23:30:00+02:00', 'fr', TZ, samedi)).toBe('demain');
+    });
+
+    it('compte les jours dans le fuseau d’affichage, pas en UTC', () => {
+      // Lundi 23 h 30 à Paris est encore lundi ; en UTC ce serait 21 h 30.
+      // Mardi 0 h 30 à Paris est le lendemain, alors qu'en UTC c'est le même jour.
+      const minuit = new Date('2026-09-14T00:30:00+02:00');
+      expect(formatRelative('2026-09-15T23:00:00+02:00', 'fr', TZ, minuit)).toBe('demain');
+      // Le même couple en UTC tombe sur deux jours différents de plus.
+      expect(formatRelative('2026-09-15T23:00:00+02:00', 'fr', 'UTC', minuit)).toBe(
+        'après-demain'
+      );
+    });
+
+    it('reste en heures quand l’écart arrondi à 24 h tient dans le même jour', () => {
+      const tot = new Date('2026-09-14T00:10:00+02:00');
+      expect(formatRelative('2026-09-14T23:50:00+02:00', 'fr', TZ, tot)).toBe('dans 24 h');
+    });
+  });
+});
+
+describe('dayKey, shiftDayKey, dayNumber', () => {
+  it('rend le jour civil du fuseau, pas celui de l’UTC', () => {
+    const instant = new Date('2026-09-13T22:30:00Z');
+    expect(dayKey(instant, 'Europe/Paris')).toBe('2026-09-14');
+    expect(dayKey(instant, 'America/Martinique')).toBe('2026-09-13');
+  });
+
+  it('décale une clé à travers les mois, les années et un changement d’heure', () => {
+    expect(shiftDayKey('2026-01-31', 1)).toBe('2026-02-01');
+    expect(shiftDayKey('2026-01-01', -1)).toBe('2025-12-31');
+    expect(shiftDayKey('2026-10-24', 2)).toBe('2026-10-26');
+  });
+
+  it('compte des jours entiers entre deux clés, changement d’heure compris', () => {
+    expect((dayNumber('2026-10-26') ?? NaN) - (dayNumber('2026-10-24') ?? NaN)).toBe(2);
+    expect((dayNumber('2026-03-30') ?? NaN) - (dayNumber('2026-03-28') ?? NaN)).toBe(2);
+    expect(dayNumber('1970-01-02')).toBe(1);
+  });
+
+  it('refuse une clé mal formée au lieu d’inventer une date', () => {
+    // '' donnait le 1er janvier 1900, '2026-13-40' le 9 février 2027.
+    for (const cle of ['', '2026-13-40', '2026-02-30', '2026-9-1', ' 2026-09-01', 'demain']) {
+      expect(shiftDayKey(cle, 1)).toBeUndefined();
+      expect(dayNumber(cle)).toBeUndefined();
+    }
+    // Appariement positif : une clé valide voisine passe.
+    expect(shiftDayKey('2026-12-31', 1)).toBe('2027-01-01');
+    expect(dayNumber('2026-02-28')).toBeTypeOf('number');
+    // Le 29 février n'existe que les années bissextiles.
+    expect(shiftDayKey('2028-02-29', 0)).toBe('2028-02-29');
+    expect(shiftDayKey('2026-02-29', 0)).toBeUndefined();
   });
 });
 

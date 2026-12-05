@@ -33,7 +33,7 @@ export function localize(
  * portugais. Le français ne vient qu'en dernier.
  */
 function catalogFor(language: string): Dict {
-  return CATALOGS[language] ?? CATALOGS[language.split('-')[0] ?? ''] ?? CATALOGS[FALLBACK]!;
+  return CATALOGS[language] ?? CATALOGS[language.split('-')[0] ?? ''] ?? fr;
 }
 
 function lookup(dict: Dict | undefined, path: string): string | Dict | undefined {

@@ -188,3 +188,31 @@ describe('carte menu', () => {
     ]);
   });
 });
+
+describe('carte menu — accessibilité', () => {
+  it('annonce le jour du menu par un titre de niveau 2 sans titre de carte', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-menu',
+      { device_id: 'dev_enfant' },
+      menu('1', { main_meal: ['Gratin'] })
+    );
+    const titres = [...(el.shadowRoot?.querySelectorAll('h2, h3') ?? [])];
+    expect(titres).toHaveLength(1);
+    expect(titres[0]?.tagName).toBe('H2');
+    expect(titres[0]?.classList.contains('title')).toBe(true);
+    expect(text(el)).toContain('Gratin');
+  });
+
+  it('descend le jour du menu au niveau 3 sous un titre de carte', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-menu',
+      { device_id: 'dev_enfant', title: 'Cantine' },
+      menu('1', { main_meal: ['Gratin'] })
+    );
+    expect(el.shadowRoot?.querySelector('h2')?.textContent?.trim()).toBe('Cantine');
+    const jour = el.shadowRoot?.querySelector('h3');
+    expect(jour?.classList.contains('title')).toBe(true);
+    expect(jour?.textContent?.trim()).not.toBe('');
+    expect(text(el)).toContain('Gratin');
+  });
+});

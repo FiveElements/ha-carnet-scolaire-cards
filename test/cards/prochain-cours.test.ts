@@ -484,3 +484,77 @@ describe('carte prochain-cours', () => {
     }
   );
 });
+
+describe('carte prochain-cours — accessibilité', () => {
+  it('annonce l’intitulé « Prochain cours » au niveau 3 pendant un cours', async () => {
+    const hass = makeHass([
+      {
+        key: 'sensor:next_lesson',
+        entity_id: 'sensor.abc_prochain_cours',
+        device: 'dev_enfant',
+        state: '2026-09-08T08:30:00+02:00',
+        attributes: { subject: 'Mathématiques' },
+      },
+      {
+        key: 'binary_sensor:in_class',
+        entity_id: 'binary_sensor.abc_en_cours',
+        device: 'dev_enfant',
+        state: 'on',
+      },
+    ]);
+    const el = await mountCard('carnet-scolaire-prochain-cours', { device_id: 'dev_enfant' }, hass);
+    // Sans titre de carte : h2 (RenderCtx.sectionLevel).
+    const titre = el.shadowRoot?.querySelector('.title');
+    expect(titre?.tagName).toBe('H2');
+    expect(titre?.textContent?.trim()).toBe('Prochain cours');
+  });
+
+  it('dit la plage horaire en phrase, et la fin déduite en texte masqué', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-prochain-cours',
+      { device_id: 'dev_enfant' },
+      lesson('2026-09-08T08:30:00+02:00', {
+        subject: 'Mathématiques',
+        end: '2026-09-08T09:30:00+02:00',
+        end_inferred: true,
+      })
+    );
+    const masques = [...(el.shadowRoot?.querySelectorAll('.secondary .visually-hidden') ?? [])].map(
+      (n) => n.textContent?.trim()
+    );
+    expect(masques[0]).toBe('De 08:30 à 09:30');
+    expect(masques[1]).toContain('déduite');
+    // La forme visible est masquée aux lecteurs d'écran, qui ont la phrase.
+    expect(el.shadowRoot?.querySelector('.secondary [aria-hidden="true"]')?.textContent).toContain(
+      '08:30 – ≈09:30'
+    );
+  });
+
+  it('double l’infobulle de la fin de journée déduite d’un texte masqué', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-prochain-cours',
+      { device_id: 'dev_enfant', show_end_of_day: true },
+      makeHass([
+        {
+          key: 'sensor:next_lesson',
+          entity_id: 'sensor.abc_prochain_cours',
+          device: 'dev_enfant',
+          state: '2026-09-08T08:30:00+02:00',
+          attributes: { subject: 'Mathématiques' },
+        },
+        {
+          key: 'sensor:end_of_lessons',
+          entity_id: 'sensor.abc_fin_des_cours',
+          device: 'dev_enfant',
+          state: '2026-09-08T16:30:00+02:00',
+          attributes: { end_inferred: true },
+        },
+      ])
+    );
+    const ligne = [...(el.shadowRoot?.querySelectorAll('.row') ?? [])].find((r) =>
+      r.textContent?.includes('16:30')
+    );
+    expect(ligne?.querySelector('.visually-hidden')?.textContent).toContain('déduite');
+    expect(ligne?.querySelector('span[title]')?.getAttribute('aria-hidden')).toBe('true');
+  });
+});

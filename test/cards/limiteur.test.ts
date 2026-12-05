@@ -278,7 +278,7 @@ describe('carte limiteur', () => {
     // Et la garde n'est PAS armée : rien n'a été demandé, donc le bouton
     // reste cliquable. Un quart d'heure de verrou pour un appel qui n'est
     // jamais parti punirait l'utilisateur d'un défaut de configuration.
-    expect(button?.disabled).toBe(false);
+    expect(button?.getAttribute('aria-disabled')).toBe('false');
   });
 
   it('transmet le palier choisi à carnet_scolaire.refresh', async () => {
@@ -337,14 +337,51 @@ describe('carte limiteur', () => {
       hass
     );
     const button = el.shadowRoot?.querySelector('button');
-    expect(button?.disabled).toBe(false);
+    expect(button?.getAttribute('aria-disabled')).toBe('false');
     button?.click();
     // ctx.refresh() attend d'abord hass.callService (une microtâche) avant de
     // poser refreshedAt : on laisse la file de microtâches se vider avant de
     // ré-attendre le prochain cycle de rendu de Lit.
     await new Promise((resolve) => setTimeout(resolve, 0));
     await el.updateComplete;
-    expect(button?.disabled).toBe(true);
+    // Grisé par aria-disabled : le bouton reste focalisable, il n'est pas
+    // retiré de la tabulation sous le focus de qui vient de cliquer.
+    expect(button?.getAttribute('aria-disabled')).toBe('true');
+    expect(button?.disabled).toBe(false);
+    // Et l'aria-describedby qui explique la garde est toujours là.
+    expect(button?.getAttribute('aria-describedby')).toBe('limiteur-refresh-note');
+  });
+
+  it('n’appelle rien quand on clique le bouton pendant la garde', async () => {
+    const hass = makeHass([compte('sensor:limiter_state', 'sensor.cpt_etat', 'nominal')]);
+    const spy = vi.fn().mockResolvedValue(undefined);
+    hass.callService = spy;
+    const el = await mountCard(
+      'carnet-scolaire-limiteur',
+      { device_id: 'dev_enfant', show_refresh: true },
+      hass
+    );
+    const button = el.shadowRoot?.querySelector('button');
+    button?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await el.updateComplete;
+    // Appariement positif : le premier clic est bien parti.
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(button?.getAttribute('aria-disabled')).toBe('true');
+    button?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('annonce l’intertitre « par palier » au niveau 2 sans titre de carte', async () => {
+    const hass = makeHass([
+      compte('sensor:limiter_state', 'sensor.cpt_etat', 'nominal'),
+      compte('sensor:calls_today', 'sensor.cpt_appels', '12', { by_tier: { marks: 4 } }),
+    ]);
+    const el = await mountCard('carnet-scolaire-limiteur', { device_id: 'dev_enfant' }, hass);
+    const titre = el.shadowRoot?.querySelector('.title');
+    expect(titre?.tagName).toBe('H2');
+    expect(titre?.textContent?.trim()).toBe('Par palier');
   });
 
   it('dit « pas encore collectée » quand l’entité est indisponible', async () => {

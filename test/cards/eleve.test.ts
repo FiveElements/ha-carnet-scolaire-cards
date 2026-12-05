@@ -31,6 +31,21 @@ const base = (
     ...extra,
   ]);
 
+/** Une photo publiée sur une instance dont `hassUrl` est absent. */
+const sansOrigine = (picture: string) => {
+  const hass = base({}, '4e B', [
+    {
+      key: 'image:photo',
+      entity_id: 'image.abc_photo',
+      device: 'dev_enfant',
+      state: '2026-09-08T07:00:00+00:00',
+      attributes: { entity_picture: picture },
+    },
+  ]);
+  Reflect.deleteProperty(hass, 'hassUrl');
+  return hass;
+};
+
 describe('carte eleve', () => {
   it("affiche le nom de l'appareil et la classe", async () => {
     const el = await mountCard('carnet-scolaire-eleve', { device_id: 'dev_enfant' }, base());
@@ -204,7 +219,65 @@ describe('carte eleve', () => {
     );
     const img = el.shadowRoot?.querySelector('img.photo');
     expect(img).not.toBeNull();
-    expect(img?.getAttribute('src')).toBe('/api/image_proxy/image.abc_photo');
+    // Le chemin enraciné est résolu contre l'origine de l'INSTANCE (hassUrl),
+    // jamais contre celle du document : voir `openableUrl`.
+    expect(img?.getAttribute('src')).toBe(
+      'https://demo.example.invalid/api/image_proxy/image.abc_photo'
+    );
+    // L'avatar est toujours visible : pas de chargement différé.
+    expect(img?.hasAttribute('loading')).toBe(false);
+    expect(img?.getAttribute('decoding')).toBe('async');
+    expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
+  });
+
+  describe('sans origine d’instance connue (hassUrl absent)', () => {
+    it('garde la photo en chemin enraciné, rendu tel quel', async () => {
+      const el = await mountCard(
+        'carnet-scolaire-eleve',
+        { device_id: 'dev_enfant', show_photo: true },
+        sansOrigine('/api/image_proxy/image.abc_photo?token=abc')
+      );
+      expect(el.shadowRoot?.querySelector('img.photo')?.getAttribute('src')).toBe(
+        '/api/image_proxy/image.abc_photo?token=abc'
+      );
+    });
+
+    for (const piege of [
+      'javascript:alert(1)',
+      '//tiers.example.invalid/photo.png',
+      '/\\tiers.example.invalid/photo.png',
+      'api/image_proxy/image.abc_photo',
+    ]) {
+      it(`refuse « ${piege} »`, async () => {
+        const el = await mountCard(
+          'carnet-scolaire-eleve',
+          { device_id: 'dev_enfant', show_photo: true },
+          sansOrigine(piege)
+        );
+        expect(el.shadowRoot?.querySelector('img.photo')).toBeNull();
+        // Assertion positive appariée : la carte s'est bien rendue.
+        expect(text(el)).toContain('4e B');
+      });
+    }
+  });
+
+  it("refuse une entity_picture qui n'est pas une adresse http(s)", async () => {
+    const el = await mountCard(
+      'carnet-scolaire-eleve',
+      { device_id: 'dev_enfant', show_photo: true },
+      base({}, '4e B', [
+        {
+          key: 'image:photo',
+          entity_id: 'image.abc_photo',
+          device: 'dev_enfant',
+          state: '2026-09-08T07:00:00+00:00',
+          attributes: { entity_picture: 'javascript:alert(1)' },
+        },
+      ])
+    );
+    expect(el.shadowRoot?.querySelector('img.photo')).toBeNull();
+    // Assertion positive appariée : la carte s'est bien rendue.
+    expect(text(el)).toContain('4e B');
   });
 
   // `stub` est la config que Home Assistant propose au parent qui ajoute la

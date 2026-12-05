@@ -10,10 +10,39 @@ export const sharedStyles = css`
   }
   .body {
     padding: 12px 16px 16px;
+    /* Le conteneur des requetes de largeur plus bas. Sur .body et non sur
+       l'hote : une containment de taille sur :host lui retirerait sa hauteur
+       intrinseque. inline-size ne contient que la largeur, que .body tient
+       deja de ha-card en tant que bloc ; sa hauteur reste celle du contenu.
+
+       Le revers : un conteneur inline-size a une largeur INTRINSEQUE nulle,
+       son contenu ne compte plus. Dans un parent dimensionne au contenu
+       (fit-content, max-content, enfant flex a flex-basis auto), la carte
+       s'ecrasait donc a la largeur de ses marges internes. Deux parades
+       ecartees, parce qu'elles ont le meme defaut :
+       - poser le conteneur sur ha-card : la grille des sections lui impose
+         bien une largeur, mais pas une pile horizontale ni une carte de mise
+         en page tierce, ou ha-card est lui-meme dimensionne au contenu ;
+       - width 100% : un pourcentage d'une largeur que le parent cherche
+         justement a deduire du contenu ne se resout pas, la contribution
+         intrinseque reste nulle.
+       La parade retenue donne au conteneur une largeur intrinseque de
+       repli : elle ne sert QUE quand le parent demande la largeur du
+       contenu, et une carte placee dans une colonne ou une grille garde la
+       largeur imposee. 20rem tombe sous le seuil de la requete carte etroite
+       plus bas, donc ce cas prend la mise en page compacte, la plus sure. */
+    container: carte / inline-size;
+    contain-intrinsic-inline-size: 20rem;
   }
   .title {
-    font-size: var(--ha-card-header-font-size, 24px);
+    /* Repli en rem et non en pixels, pour suivre le reglage de taille de
+       police du navigateur quand le theme ne pose pas la variable. */
+    font-size: var(--ha-card-header-font-size, 1.5rem);
     font-weight: 400;
+    /* Les titres sont de vrais h2 et h3 : le navigateur leur donne des
+       marges, que cette ligne retire pour garder le rendu de l'ancien div.
+       Taille et graisse ci-dessus remplacent deja celles du navigateur. */
+    margin: 0;
     padding: 12px 16px 8px;
     color: var(--ha-card-header-color, var(--primary-text-color));
   }
@@ -27,13 +56,44 @@ export const sharedStyles = css`
   .row:last-child {
     border-bottom: none;
   }
+  /* Une liste (role list) qui n'est pas le dernier bloc de la carte rend son
+     filet a sa derniere ligne : sans cela, chaque liste enveloppee perdait la
+     separation avec l'intertitre ou la section qui la suit. */
+  [role='list']:not(:last-child) > .row:last-child {
+    border-bottom: 1px solid var(--divider-color);
+  }
+  /* La case fait de la ligne de devoir : le label n'englobe QUE la case, et
+     porte la cible a 24 x 24 px au minimum (WCAG 2.5.8). Le titre de la ligne
+     reste dehors : englobe, le toucher pour le lire cochait le devoir. La
+     marge remplace l'ecart que le label posait entre la case et le titre. */
+  .devoirs-fait {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    min-width: 24px;
+    min-height: 24px;
+    margin-inline-end: 4px;
+    vertical-align: middle;
+  }
+  /* Un enfant flex garde par defaut la largeur de son mot le plus long : un
+     nom de fichier ou une adresse sans espace poussait alors la ligne hors de
+     la carte. La partie finale est exclue, parce qu'une note ou un compteur
+     coupe au milieu se lirait faux ; c'est le texte qui cede, pas le chiffre. */
+  .row > :not(.trailing) {
+    min-width: 0;
+  }
   .row .primary {
     font-weight: 500;
     color: var(--primary-text-color);
+    overflow-wrap: anywhere;
   }
   .row .secondary {
     color: var(--secondary-text-color);
     font-size: 0.9em;
+    overflow-wrap: anywhere;
+    /* Evite un mot seul sur la derniere ligne d'un enonce ; un navigateur qui
+       ne le connait pas ignore la declaration sans rien perdre. */
+    text-wrap: pretty;
     /* Les énoncés de devoirs comptent plusieurs lignes : sans ceci, les
        retours posés par plainText() se replient en espaces et deux phrases
        se collent. */
@@ -65,6 +125,7 @@ export const sharedStyles = css`
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: var(--pronote-max-lines, 3);
+    line-clamp: var(--pronote-max-lines, 3);
     overflow: hidden;
   }
   /* La bascule. C'etait un summary de details, et le navigateur retenait
@@ -84,6 +145,7 @@ export const sharedStyles = css`
   .row .secondary .enonce-bascule {
     display: inline-flex;
     align-items: center;
+    min-width: 24px;
     min-height: 24px;
     margin-top: 2px;
     padding: 0;
@@ -200,15 +262,27 @@ export const sharedStyles = css`
     font-size: 1em;
     cursor: pointer;
   }
-  .row .secondary .chip-demande:disabled {
+  /* Le fond est repose ici parce que button:disabled et
+     button[aria-disabled] peignent un pave gris : la pastille en attente doit
+     rester une pastille, seulement estompee. */
+  .row .secondary .chip-demande:disabled,
+  .row .secondary .chip-demande[aria-disabled='true'] {
+    background: var(--secondary-background-color);
     cursor: progress;
     opacity: 0.6;
   }
+  /* La region d'etat reste dans le DOM meme vide : une region role status
+     ajoutee au moment du message n'est pas annoncee par tous les lecteurs
+     d'ecran, et display none la retirait de l'arbre d'accessibilite. Elle
+     est la soeur de la liste des pastilles, plus son enfant : un span dans
+     le flux de l'enonce, qui ne porte aucune place quand il est vide --
+     sortie du flux, elle ne laisse pas meme une ligne blanche. Remplie, elle
+     passe sous les pastilles en bloc. */
   .row .secondary .devoirs-piece-etat:empty {
-    display: none;
+    position: absolute;
   }
   .row .secondary .devoirs-piece-etat {
-    flex-basis: 100%;
+    display: block;
     color: var(--error-color);
   }
   .row .secondary .chip-lien:hover,
@@ -253,7 +327,8 @@ export const sharedStyles = css`
   .page-calendrier-mois {
     background: var(--primary-color);
     color: var(--text-primary-color);
-    font-size: 0.7em;
+    /* Plancher a 11px : 0.7em d'une ligne a 14px tombait sous 10px. */
+    font-size: max(0.7em, 11px);
     padding: 1px 0;
     white-space: nowrap;
   }
@@ -283,9 +358,12 @@ export const sharedStyles = css`
   }
   .chip {
     display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     border-radius: 12px;
     padding: 2px 10px;
-    font-size: 0.8em;
+    /* Plancher a 11px : sous .secondary, 0.8em rendait 10px. */
+    font-size: max(0.8em, 11px);
     background: var(--secondary-background-color);
     color: var(--secondary-text-color);
   }
@@ -439,9 +517,57 @@ export const sharedStyles = css`
     color: var(--text-primary-color);
     cursor: pointer;
   }
-  button:disabled {
+  /* aria-disabled est la desactivation douce : le bouton garde le focus
+     clavier et reste annonce, la ou disabled le retire de la tabulation au
+     milieu d'une action. Les deux se lisent pareil a l'ecran. */
+  button:disabled,
+  button[aria-disabled='true'] {
     background: var(--disabled-text-color);
     cursor: default;
+  }
+  /* Un bouton bascule. Le mode actif est PLEIN et en gras, les autres sont
+     en contour : la difference tient a la forme et a la graisse, pas a la
+     seule teinte. Le texte du bouton plein garde le couple primaire et texte
+     sur primaire, celui de tous les boutons du projet. */
+  button[aria-pressed='false'] {
+    background: none;
+    color: var(--primary-color);
+    box-shadow: inset 0 0 0 1px var(--primary-color);
+  }
+  button[aria-pressed='true'] {
+    background: var(--primary-color);
+    color: var(--text-primary-color);
+    font-weight: 600;
+    cursor: default;
+  }
+  /* L'extinction doit l'emporter sur la bascule. button[aria-pressed=...] a
+     la meme specificite que button[aria-disabled='true'] et vient apres :
+     sans cette regle, un bouton de mode eteint gardait l'allure pleine du
+     mode actif, ou le contour d'un choix cliquable. Le double attribut la
+     rend plus specifique, donc independante de l'ordre. */
+  button[aria-pressed]:disabled,
+  button[aria-pressed][aria-disabled='true'] {
+    background: var(--disabled-text-color);
+    color: var(--text-primary-color);
+    box-shadow: none;
+    cursor: default;
+  }
+  .mode-groupe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  /* Texte retire de la peinture mais lu par un lecteur d'ecran. */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   button:focus-visible {
     outline: 2px solid var(--accent-color, var(--primary-color));
@@ -493,6 +619,11 @@ export const sharedStyles = css`
     min-width: 0;
   }
   .jour-fleche {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
     background: none;
     color: var(--secondary-text-color);
     padding: 0 6px;
@@ -500,17 +631,19 @@ export const sharedStyles = css`
     line-height: 1;
     border-radius: 4px;
   }
-  .jour-fleche:hover:not(:disabled) {
+  .jour-fleche:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--secondary-background-color);
     color: var(--primary-text-color);
   }
   /* Prime sur button:disabled, qui peint un fond gris : une fleche eteinte
      doit s'effacer, pas s'afficher en pave. */
-  .jour-fleche:disabled {
+  .jour-fleche:disabled,
+  .jour-fleche[aria-disabled='true'] {
     background: none;
     color: var(--disabled-text-color);
   }
   .jour-retour {
+    min-height: 24px;
     background: none;
     color: var(--primary-color);
     padding: 2px 6px;
@@ -519,6 +652,18 @@ export const sharedStyles = css`
   }
   .jour-retour:hover {
     background: var(--secondary-background-color);
+  }
+  /* Au doigt, 24px est le minimum de WCAG 2.5.8 mais pas une cible
+     confortable : des qu'un pointeur grossier est disponible on monte a 44.
+     any-pointer et non pointer : pointer ne decrit que le pointeur PRINCIPAL,
+     si bien qu'un ecran tactile dote d'un pave ou d'une souris (portable
+     hybride, tablette au clavier) gardait des cibles de 24 sous le doigt. */
+  @media (any-pointer: coarse) {
+    .jour-fleche,
+    .jour-retour {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
   .jour-date {
     font-weight: 500;
@@ -572,6 +717,9 @@ export const sharedStyles = css`
   }
   .jour-ligne:last-child {
     border-bottom: none;
+  }
+  [role='list']:not(:last-child) > .jour-ligne:last-child {
+    border-bottom: 1px solid var(--divider-color);
   }
   .jour-heures {
     display: flex;
@@ -640,12 +788,18 @@ export const sharedStyles = css`
 
      Ce que cette mise en avant ne fait PAS, et qu'il faut savoir avant de s'y
      fier : sur un thème sombre l'écart entre ce fond et celui de la carte est
-     de l'ordre de 1,05:1, donc elle est pratiquement invisible. Et c'est le
-     SEUL marqueur du créneau en cours : ni texte, ni pastille, ni ARIA. Un
-     lecteur d'écran n'en apprend rien du tout. */
-  .jour-courant {
+     de l'ordre de 1,05:1, donc elle est pratiquement invisible.
+
+     D'où le second marqueur : un trait plein à gauche, de la couleur
+     primaire, qui ne dépend pas de l'écart entre deux fonds. Et la ligne
+     porte aria-current en valeur time, qui dit au lecteur d'écran ce que le
+     fond ne disait qu'aux yeux. Les deux sélecteurs sont écrits pour que le
+     marqueur suive l'un ou l'autre. */
+  .jour-courant,
+  .jour-ligne[aria-current='time'] {
     background: var(--secondary-background-color);
     border-radius: 6px;
+    box-shadow: inset 3px 0 0 var(--primary-color);
   }
   /* La zone repas. Volontairement discrète et en italique : ce n'est pas un
      cours, et le libellé est une convention de l'utilisateur — pas une
@@ -674,5 +828,56 @@ export const sharedStyles = css`
   .ident-body {
     flex: 1 1 auto;
     min-width: 0;
+  }
+  /* ---- Carte etroite ---------------------------------------------------
+     Une requete de conteneur et non de media : une carte de 300 pixels vit
+     aussi bien sur un telephone que dans une colonne etroite d'un grand
+     ecran, et c'est la largeur de la carte qui compte. */
+  @container carte (max-width: 320px) {
+    .jour-ligne {
+      grid-template-columns: 3.6em 4px 1fr;
+      gap: 6px;
+    }
+    .photo {
+      width: 48px;
+      height: 48px;
+    }
+  }
+
+  /* ---- Contraste force (Windows) ---------------------------------------
+     Le navigateur remplace alors les couleurs du theme par celles du
+     systeme : les fonds disparaissent, et avec eux le filet, la mise en avant
+     du creneau courant et le contour des pastilles. CanvasText, Highlight,
+     ButtonText et GrayText sont des couleurs SYSTEME, les seules admises ici et seulement
+     dans ce bloc -- ce ne sont pas des couleurs ecrites en dur, elles suivent
+     le theme de contraste choisi par l'utilisateur. */
+  @media (forced-colors: active) {
+    .jour-filet,
+    .jour-filet.jour-filet-neutre,
+    .jour-repas .jour-filet {
+      forced-color-adjust: none;
+      background: CanvasText;
+    }
+    .jour-courant,
+    .jour-ligne[aria-current='time'] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    .chip {
+      border: 1px solid CanvasText;
+    }
+    button[aria-pressed='true'] {
+      border: 2px solid Highlight;
+    }
+    button[aria-pressed='false'] {
+      border: 1px solid ButtonText;
+    }
+    button:disabled,
+    button[aria-disabled='true'],
+    button[aria-pressed]:disabled,
+    button[aria-pressed][aria-disabled='true'] {
+      color: GrayText;
+      border: 1px dashed GrayText;
+    }
   }
 `;
