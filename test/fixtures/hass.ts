@@ -28,7 +28,8 @@ export function makeHass(entities: EntitySpec[] = [], language = 'fr'): HomeAssi
       model: 'Compte',
       via_device_id: null,
       area_id: null,
-      config_entries: ['entry_1'],
+      config_entry_id: 'entry_1',
+      config_subentry_id: null,
       identifiers: [['carnet_scolaire', 'compte']],
     },
     dev_enfant: {
@@ -39,7 +40,8 @@ export function makeHass(entities: EntitySpec[] = [], language = 'fr'): HomeAssi
       model: 'Élève',
       via_device_id: 'dev_compte',
       area_id: null,
-      config_entries: ['entry_1'],
+      config_entry_id: 'entry_1',
+      config_subentry_id: null,
       identifiers: [['carnet_scolaire', 'enfant']],
     },
   };
