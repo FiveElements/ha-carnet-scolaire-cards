@@ -21,15 +21,37 @@ export interface EntityRegistryDisplayEntry {
   has_entity_name?: boolean;
 }
 
+/**
+ * Une entrée de `hass.devices`, dans la forme de `config/device_registry/list`
+ * depuis Home Assistant 2026.9.
+ *
+ * Deux façons d'être rattaché à un autre appareil, et elles s'excluent :
+ *
+ * - un appareil **ordinaire** porte `via_device_id` ;
+ * - un appareil **enfant** (2026.9) porte `parent_device_id`, et n'a **ni**
+ *   `via_device_id`, ni `manufacturer`, ni `model`.
+ *
+ * L'intégration crée aujourd'hui l'appareil de l'élève comme un appareil
+ * ordinaire relié par `via_device_id` (vérifié sur une instance 2026.11.0).
+ * Le jour où elle passera aux appareils enfants, une lecture du seul
+ * `via_device_id` ferait tomber silencieusement toutes les cartes de compte :
+ * voir `parentOf` dans `resolve.ts`, qui lit les deux.
+ *
+ * `config_entries` n'est volontairement pas déclaré : déprécié depuis 2026.8,
+ * absent des appareils enfants, retiré en 2027.8. Son remplaçant est
+ * `config_entry_id`.
+ */
 export interface DeviceRegistryEntry {
   id: string;
   name: string | null;
   name_by_user: string | null;
-  manufacturer: string | null;
-  model: string | null;
-  via_device_id: string | null;
+  manufacturer?: string | null;
+  model?: string | null;
+  via_device_id?: string | null;
+  parent_device_id?: string | null;
   area_id: string | null;
-  config_entries: string[];
+  config_entry_id: string | null;
+  config_subentry_id?: string | null;
   identifiers: [string, string][];
 }
 

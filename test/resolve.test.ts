@@ -44,6 +44,42 @@ describe('isChildDevice', () => {
   });
 });
 
+// Home Assistant 2026.9 a introduit les appareils enfants : ils portent
+// `parent_device_id` et AUCUN `via_device_id`. Forme prise du billet
+// « Device registry WebSocket API changes » (2026-08-19), pas d'une instance :
+// l'intégration crée encore un appareil ordinaire. Ces gardes tiennent le jour
+// où elle changera — sans elles, toutes les cartes de compte tomberaient en
+// « introuvable » et l'éditeur accuserait l'élève d'être un compte.
+const avecEnfantModerne = () => {
+  const hass = makeHass([]);
+  hass.devices.dev_enfant = {
+    id: 'dev_enfant',
+    name: 'Enfant',
+    name_by_user: null,
+    parent_device_id: 'dev_compte',
+    area_id: null,
+    config_entry_id: 'entry_1',
+    config_subentry_id: null,
+    identifiers: [['carnet_scolaire', 'enfant']],
+  };
+  return hass;
+};
+
+describe('appareil enfant (parent_device_id, Home Assistant 2026.9+)', () => {
+  it('reconnaît un élève rattaché par parent_device_id', () => {
+    const hass = avecEnfantModerne();
+    expect(hass.devices.dev_enfant?.via_device_id).toBeUndefined();
+    expect(isChildDevice(hass, 'dev_enfant')).toBe(true);
+    expect(isChildDevice(hass, 'dev_compte')).toBe(false);
+  });
+
+  it('remonte au compte par parent_device_id pour une carte de compte', () => {
+    const hass = avecEnfantModerne();
+    expect(resolveDevice(hass, 'dev_enfant', 'account')).toBe('dev_compte');
+    expect(resolveDevice(hass, 'dev_enfant', 'child')).toBe('dev_enfant');
+  });
+});
+
 describe('resolveEntities', () => {
   it('résout une clé par translation_key sur le bon appareil', () => {
     const hass = makeHass([enfant('sensor:next_lesson', 'sensor.abc_prochain_cours')]);
