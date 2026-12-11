@@ -9,7 +9,7 @@ tools: Bash, Read, Grep, Glob, mcp__home-assistant__ha_get_hacs_info, mcp__home-
 
 Dépôt : `C:\project\ai-project\carnet-scolaire\ha-carnet-scolaire-cards`. Cartes Lovelace pour
 l'intégration `carnet_scolaire`, publiées en un seul paquet `dist/carnet-scolaire-cards.js`
-que HACS lit depuis une release GitHub. Plancher Home Assistant **2026.9.0**.
+que HACS lit depuis une release GitHub. Plancher Home Assistant **2026.12.2**.
 
 Ce document est le pendant de celui du dépôt de l'intégration
 (`ha-carnet-scolaire/.claude/agents/delegue-mecanique.md`). **Le rôle est le même, les
