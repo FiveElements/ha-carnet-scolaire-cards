@@ -1,7 +1,7 @@
 import { html } from 'lit';
 import type { CardSpec, EntityKey, CarnetCardConfig, RenderCtx } from '../core/types';
 import { formatDayLabel, formatRelative, formatTime, parseTimestamp } from '../core/format';
-import { chip, emptyState, listRow, unavailableState } from '../core/ui/parts';
+import { chip, emptyState, heading, listRow, unavailableState } from '../core/ui/parts';
 import { subjectAccent } from '../core/subject-color';
 
 interface Config extends CarnetCardConfig {
@@ -141,12 +141,28 @@ export const SPEC: CardSpec<Config> = {
      * c'est systématique. La présenter comme une heure du serveur serait une
      * affirmation que personne ne peut tenir : on la marque d'un « ≈ », dont
      * le sens est donné en infobulle.
+     *
+     * L'infobulle ne répond qu'à la souris : ni le doigt ni le lecteur d'écran
+     * ne la lisent. La même phrase est donc aussi rendue en texte masqué
+     * visuellement. Et la plage « 10:30 – 11:30 » se lit à voix haute « de
+     * 10:30 à 11:30 » : le tiret seul n'est pas prononcé de façon fiable, la
+     * forme visible est donc masquée aux technologies d'assistance au profit
+     * de la phrase.
      */
     const endInferred = ctx.attr<boolean>(NEXT, 'end_inferred') === true;
+    const inferredNote = html`<span class="visually-hidden">${ctx.t('common.inferred_time')}</span>`;
     const endLabel = endInferred
       ? html`<span title=${ctx.t('common.inferred_time')}>≈${endTime}</span>`
       : endTime;
-    const timeRange = endTime ? html`${startTime} – ${endLabel}` : html`${startTime}`;
+    const timeRange =
+      endTime && startTime
+        ? html`<span class="visually-hidden"
+              >${ctx.t('common.time_range', { start: startTime, end: endTime })}</span
+            ><span aria-hidden="true">${startTime} – ${endLabel}</span
+            >${endInferred ? inferredNote : ''}`
+        : endTime
+          ? html`${startTime} – ${endLabel}${endInferred ? inferredNote : ''}`
+          : html`${startTime}`;
 
     // Deux entités optionnelles muettes tant qu'elles ne sont pas résolues à
     // 'on' : absentes, non résolues ou à 'off', elles ne produisent aucune
@@ -173,10 +189,10 @@ export const SPEC: CardSpec<Config> = {
             </div>`
           : ''
       }
-      ${inClass ? html`<div class="title">${ctx.t('prochain_cours.name')}</div>` : ''}
+      ${inClass ? heading(ctx.sectionLevel, ctx.t('prochain_cours.name')) : ''}
       ${listRow({
         primary: subject || ctx.t('prochain_cours.name'),
-        secondary: start ? html`${timeRange} · ${formatRelative(e.state, lang)}` : undefined,
+        secondary: start ? html`${timeRange} · ${formatRelative(e.state, lang, ctx.timeZone)}` : undefined,
         trailing: canceled ? chip(ctx.t('prochain_cours.canceled'), 'problem') : undefined,
         canceled,
         accent: accent ?? null,
@@ -202,7 +218,8 @@ export const SPEC: CardSpec<Config> = {
                 time: formatTime(ctx.entity(END)?.state, lang, tz),
               })}${
                 ctx.attr<boolean>(END, 'end_inferred') === true
-                  ? html` <span title=${ctx.t('common.inferred_time')}>≈</span>`
+                  ? html` <span title=${ctx.t('common.inferred_time')} aria-hidden="true">≈</span
+                      >${inferredNote}`
                   : ''
               }`,
               accent: null,

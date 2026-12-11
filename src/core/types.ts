@@ -102,6 +102,13 @@ export interface RenderCtx<C extends CarnetCardConfig = CarnetCardConfig> {
   timeZone: string;
   /** Nom affiché de l'appareil résolu. Jamais un nom codé en dur. */
   deviceName: string;
+  /**
+   * Niveau des titres de section de la carte, à passer à `heading` : 3 quand
+   * le socle pose un titre de carte (`config.title`, en `h2`), 2 sinon. Une
+   * section écrite en `h3` sans `h2` au-dessus sautait un niveau dans le
+   * plan de la page, ce qu'un lecteur d'écran donne à entendre.
+   */
+  sectionLevel: 2 | 3;
   entityId(key: EntityKey): string | undefined;
   entity(key: EntityKey): HassEntity | undefined;
   status(key: EntityKey): EntityStatus;

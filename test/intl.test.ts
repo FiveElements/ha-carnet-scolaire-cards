@@ -67,7 +67,7 @@ describe('les formateurs Intl sont construits une fois, pas à chaque rendu', ()
   });
 
   it('garde les mêmes rendus qu’avant', () => {
-    expect(formatRelative('2026-09-08T08:30:00Z', 'fr', new Date('2026-09-08T08:00:00Z'))).toContain(
+    expect(formatRelative('2026-09-08T08:30:00Z', 'fr', 'UTC', new Date('2026-09-08T08:00:00Z'))).toContain(
       '30'
     );
     expect(formatDuration(135, 'fr')).toBe('2 h 15');

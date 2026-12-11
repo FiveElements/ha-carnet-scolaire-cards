@@ -1,6 +1,6 @@
 import { html, type TemplateResult } from 'lit';
 import type { CardSpec, EntityKey, CarnetCardConfig, RenderCtx, Translate } from '../core/types';
-import { emptyState, listRow } from '../core/ui/parts';
+import { emptyState, heading, listRow } from '../core/ui/parts';
 import { listAttr } from '../core/list';
 
 interface Config extends CarnetCardConfig {
@@ -74,7 +74,7 @@ export const SPEC: CardSpec<Config> = {
   render(ctx: RenderCtx<Config>) {
     const key = keyFor(ctx.config);
     const dayLabel = ctx.t(ctx.config.day === 'tomorrow' ? 'menu.tomorrow' : 'menu.today');
-    const heading = html`<div class="title">${dayLabel}</div>`;
+    const titre = heading(ctx.sectionLevel, dayLabel);
     const rows: TemplateResult[] = [];
 
     for (const section of SECTIONS) {
@@ -88,7 +88,7 @@ export const SPEC: CardSpec<Config> = {
       );
     }
 
-    if (rows.length > 0) return html`${heading}${rows}`;
+    if (rows.length > 0) return html`${titre}${rows}`;
 
     /**
      * Deux vides, deux phrases, et c'est cette carte seule qui peut les
@@ -114,6 +114,6 @@ export const SPEC: CardSpec<Config> = {
       published !== undefined ||
       SECTIONS.some((s) => ctx.attr(key, s) !== undefined);
     const message = collected ? ctx.t('menu.empty') : ctx.t('common.unavailable');
-    return html`${heading}${emptyState(message)}`;
+    return html`${titre}${emptyState(message)}`;
   },
 };

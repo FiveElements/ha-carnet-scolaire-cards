@@ -2,6 +2,7 @@ import { html, type TemplateResult } from 'lit';
 import type { CardSpec, EntityKey, CarnetCardConfig, RenderCtx } from '../core/types';
 import { formatTimeWithDay } from '../core/format';
 import { chip, listRow } from '../core/ui/parts';
+import { instanceOrigin, openableUrl } from '../core/attachments';
 
 interface Config extends CarnetCardConfig {
   show_photo?: boolean;
@@ -16,6 +17,42 @@ const SCHOOL_DAY: EntityKey = 'binary_sensor:school_day';
 const HOLIDAYS: EntityKey = 'binary_sensor:holidays';
 const NEXT: EntityKey = 'sensor:next_lesson';
 const PERIOD: EntityKey = 'sensor:current_period';
+
+/** Base fictive, jamais émise : elle sert seulement à analyser un chemin. */
+const BASE_SONDE = 'https://demo.example.invalid';
+
+/**
+ * L'adresse de la photo, ou `undefined` si elle n'est pas sûre.
+ *
+ * Origine de l'instance connue : `openableUrl`, qui résout le chemin
+ * enraciné contre elle (voir `attachments.ts`, le cas du tableau de bord
+ * Cast).
+ *
+ * Origine INCONNUE (`hass.hassUrl` absent) : `openableUrl` refuse alors tout
+ * chemin enraciné, et c'est juste pour une pièce jointe dont l'adresse porte
+ * une signature. Ici le refus faisait disparaître une photo qui s'affichait
+ * jusque-là — Home Assistant publie `entity_picture` en chemin enraciné. Le
+ * repli rend donc le chemin tel quel, et le navigateur le résout contre la
+ * page, comme avant. Il n'admet qu'un vrai chemin du même hôte : l'analyse
+ * contre une base fictive doit y rester, ce qui écarte `//hôte` et aussi
+ * `/\hôte`, qu'un analyseur d'URL normalise en autorité. Aucun schéma ne
+ * passe : la valeur doit commencer par une barre oblique, donc
+ * `javascript:` est refusé. On rend le chemin RE-SÉRIALISÉ, pas la chaîne
+ * brute, pour que ce qui atteint l'attribut soit ce qui a été vérifié.
+ */
+const photoUrl = (value: unknown, origine: string | undefined): string | undefined => {
+  if (origine !== undefined) return openableUrl(value, origine);
+  if (typeof value !== 'string') return undefined;
+  const brut = value.trim();
+  if (!brut.startsWith('/') || brut.startsWith('//')) return undefined;
+  try {
+    const url = new URL(brut, BASE_SONDE);
+    if (url.origin !== BASE_SONDE) return undefined;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return undefined;
+  }
+};
 
 export const SPEC: CardSpec<Config> = {
   type: 'carnet-scolaire-eleve',
@@ -92,14 +129,33 @@ export const SPEC: CardSpec<Config> = {
 
     // Uniquement l'entity_picture publiée par l'entité `image` : aucune URL
     // construite par la carte, aucun appel au service d'identité complet.
+    // Elle passe par `photoUrl` : `openableUrl` comme toute adresse venue du
+    // serveur qui atteint un attribut quand l'origine de l'INSTANCE est
+    // connue — seuls `http:` et `https:` sont admis, et le chemin enraciné
+    // est résolu contre elle, parce que sur le tableau de bord Cast, servi
+    // depuis une origine tierce, un chemin relatif pointait chez ce tiers —,
+    // et un chemin enraciné vérifié, rendu tel quel, quand elle ne l'est pas.
+    //
+    // Ni `loading="lazy"` : l'avatar est en tête de carte, donc toujours
+    // visible, et le chargement différé ne faisait que retarder sa peinture.
     const picture =
       ctx.config.show_photo && ctx.status(PHOTO) === 'ok'
-        ? ctx.attr<string>(PHOTO, 'entity_picture')
+        ? photoUrl(ctx.attr<string>(PHOTO, 'entity_picture'), instanceOrigin(ctx.hass))
         : undefined;
 
     return html`
       <div class="ident">
-        ${picture ? html`<img class="photo" src=${picture} alt="" />` : ''}
+        ${
+          picture
+            ? html`<img
+                class="photo"
+                src=${picture}
+                alt=""
+                decoding="async"
+                referrerpolicy="no-referrer"
+              />`
+            : ''
+        }
         <div class="ident-body">${rows}</div>
       </div>
     `;

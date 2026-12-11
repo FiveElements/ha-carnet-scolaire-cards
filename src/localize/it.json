@@ -10,7 +10,8 @@
     "refresh_pending": "Richiesta inviata",
     "of": "su",
     "render_error": "Questa scheda non è riuscita a visualizzarsi. Il dettaglio è nella console del browser.",
-    "inferred_time": "Ora di fine dedotta dall'integrazione: il server non l'ha fornita e il calcolo può sbagliare."
+    "inferred_time": "Ora di fine dedotta dall'integrazione: il server non l'ha fornita e il calcolo può sbagliare.",
+    "time_range": "Dalle {start} alle {end}"
   },
   "mode_collecte": {
     "name": "Modalità di raccolta",
@@ -21,7 +22,8 @@
     "no_modes": "Il selettore di modalità non propone alcuna modalità. Segnalalo: non è uno stato normale.",
     "note": "Tornare alla modalità normale può far ripartire subito la raccolta se dei livelli sono in attesa. Nessuna chiamata parte dalla visualizzazione di questa carta.",
     "note_volatile": "Un forzamento non sopravvive a un riavvio di Home Assistant: la modalità torna allora a quanto indicano le opzioni dell'integrazione.",
-    "show_note": "Mostrare l'avviso sotto i pulsanti"
+    "show_note": "Mostrare l'avviso sotto i pulsanti",
+    "modes_label": "Forzare la modalità di raccolta"
   },
   "editor": {
     "device_id": "Alunno",

@@ -96,12 +96,12 @@ describe('carte agenda', () => {
     expect(t).not.toContain('4 janvier');
   });
 
-  it('pose la date en page de calendrier, le libellé long au survol', async () => {
+  it('pose la date en page de calendrier, le libellé long en texte lu', async () => {
     const el = await mount(agenda([ARRET]));
     const page = el.shadowRoot?.querySelector('.primary time.page-calendrier');
     expect(page?.querySelector('.page-calendrier-mois')?.textContent).toBe('nov.');
     expect(page?.querySelector('.page-calendrier-jour')?.textContent).toBe('20');
-    expect(page?.getAttribute('title')).toBe('Le 20 novembre');
+    expect(page?.querySelector('.visually-hidden')?.textContent).toBe('Le 20 novembre');
   });
 
   it('montre la famille, le public et le lieu, et les masque sur demande', async () => {
@@ -224,5 +224,17 @@ describe('carte agenda', () => {
       'es'
     );
     expect(text(await mount(hass))).toContain('Del 19 de diciembre al 3 de enero');
+  });
+});
+
+describe('carte agenda — accessibilité', () => {
+  it('pose les évènements en liste, chacun en élément', async () => {
+    const el = await mount(agenda([ARRET, CONSEIL, VACANCES]));
+    const liste = el.shadowRoot?.querySelector('[role="list"]');
+    expect(liste).not.toBeNull();
+    const lignes = [...(liste?.children ?? [])];
+    expect(lignes).toHaveLength(3);
+    expect(lignes.every((l) => l.getAttribute('role') === 'listitem')).toBe(true);
+    expect(lignes[0]?.textContent).toContain('Arrêt des notes');
   });
 });

@@ -366,8 +366,10 @@ describe('RenderCtx — la promesse de sécurité de docs/limites.md est vraie c
       schema: () => [],
       render: (ctx) => {
         // @ts-expect-error callService est absent de HassView (types.ts) : ctx.hass n'est plus un moyen d'appeler un service.
-        void ctx.hass.callService;
-        return html``;
+        const absent: unknown = ctx.hass.callService;
+        // Lire la valeur dans le gabarit garde l'accès ci-dessus vivant sans `void`,
+        // que la règle no-meaningless-void-operator refuse sur un simple accès.
+        return html`${absent === undefined ? '' : ''}`;
       },
     };
     expect(spec.type).toBe('carnet-scolaire-test-hassview');
@@ -596,6 +598,12 @@ describe('ctx.refresh — chemin d’échec et horodatage', () => {
   });
 });
 
+/** Simule le masquage ou le retour d'un onglet. */
+const fixerVisibilite = (etat: DocumentVisibilityState): void => {
+  Object.defineProperty(document, 'visibilityState', { value: etat, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+};
+
 describe('spec.tickMs — minuterie déclarative pour les rendus qui dépendent de Date.now()', () => {
   const SPEC_TICK: CardSpec = {
     type: 'carnet-scolaire-test-tick',
@@ -659,6 +667,96 @@ describe('spec.tickMs — minuterie déclarative pour les rendus qui dépendent 
       expect(after).not.toBe(before);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('repeint dès qu’elle est rattachée, sans attendre le tour de la minuterie', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-09-08T08:00:00Z'));
+      const el = await mountCard(
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SPEC_TICK est enregistrée ci-dessus ; ce fichier de test n'augmente pas HTMLElementTagNameMap pour cette balise supplémentaire.
+        'carnet-scolaire-test-tick' as 'carnet-scolaire-test',
+        { device_id: 'dev_enfant' },
+        withNextLessonEntity()
+      );
+      const before = el.shadowRoot?.querySelector('.ok')?.textContent;
+      el.remove();
+      // L'horloge avance pendant le détachement, sans qu'aucun tour ne passe.
+      vi.setSystemTime(new Date('2026-09-08T11:00:00Z'));
+      document.body.append(el);
+      await el.updateComplete;
+      const after = el.shadowRoot?.querySelector('.ok')?.textContent;
+      expect(after).toBe(String(Date.parse('2026-09-08T11:00:00Z')));
+      expect(after).not.toBe(before);
+      el.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('repeint au retour de visibilité de l’onglet, et pas quand il se masque', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-09-08T08:00:00Z'));
+      const el = await mountCard(
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SPEC_TICK est enregistrée ci-dessus ; ce fichier de test n'augmente pas HTMLElementTagNameMap pour cette balise supplémentaire.
+        'carnet-scolaire-test-tick' as 'carnet-scolaire-test',
+        { device_id: 'dev_enfant' },
+        withNextLessonEntity()
+      );
+      const lire = (): string | null | undefined =>
+        el.shadowRoot?.querySelector('.ok')?.textContent;
+      const depart = lire();
+
+      vi.setSystemTime(new Date('2026-09-08T09:00:00Z'));
+      fixerVisibilite('hidden');
+      await el.updateComplete;
+      expect(lire()).toBe(depart);
+
+      fixerVisibilite('visible');
+      await el.updateComplete;
+      expect(lire()).toBe(String(Date.parse('2026-09-08T09:00:00Z')));
+      el.remove();
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+      vi.useRealTimers();
+    }
+  });
+
+  it('retire l’écouteur de visibilité au détachement', async () => {
+    const ajout = vi.spyOn(document, 'addEventListener');
+    const retrait = vi.spyOn(document, 'removeEventListener');
+    try {
+      const el = await mountCard(
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SPEC_TICK est enregistrée ci-dessus ; ce fichier de test n'augmente pas HTMLElementTagNameMap pour cette balise supplémentaire.
+        'carnet-scolaire-test-tick' as 'carnet-scolaire-test',
+        { device_id: 'dev_enfant' },
+        withNextLessonEntity()
+      );
+      const pose = ajout.mock.calls.find(([type]) => type === 'visibilitychange');
+      expect(pose).toBeDefined();
+      el.remove();
+      expect(retrait).toHaveBeenCalledWith('visibilitychange', pose?.[1]);
+    } finally {
+      ajout.mockRestore();
+      retrait.mockRestore();
+    }
+  });
+
+  it('n’écoute pas la visibilité pour une carte sans tickMs', async () => {
+    const ajout = vi.spyOn(document, 'addEventListener');
+    try {
+      const el = await mountCard(
+        'carnet-scolaire-test',
+        { device_id: 'dev_enfant' },
+        withNextLessonEntity()
+      );
+      expect(ajout.mock.calls.some(([type]) => type === 'visibilitychange')).toBe(false);
+      // Assertion positive appariée : la carte s'est bien rendue.
+      expect(el.shadowRoot?.querySelector('ha-card')).not.toBeNull();
+    } finally {
+      ajout.mockRestore();
     }
   });
 });
@@ -737,7 +835,89 @@ describe('rendu qui lève', () => {
   });
 });
 
+describe('titre de carte', () => {
+  it('annonce le titre configuré comme un titre de niveau 2', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-test',
+      { device_id: 'dev_enfant', title: 'Mon titre' },
+      withNextLessonEntity()
+    );
+    const titre = el.shadowRoot?.querySelector('ha-card > .title');
+    expect(titre?.textContent).toBe('Mon titre');
+    expect(titre?.tagName).toBe('H2');
+  });
+
+  it('expose ctx.sectionLevel : 3 sous un titre de carte, 2 sans lui', async () => {
+    const vus = new Map<string, number>();
+    const spec: CardSpec = {
+      type: 'carnet-scolaire-test-niveau',
+      name: 'Test',
+      description: 'Carte de test — niveau de section',
+      key: 'test',
+      scope: 'child',
+      requires: () => [],
+      optional: () => [],
+      schema: () => [],
+      render: (ctx) => {
+        vus.set(String(ctx.config.title), ctx.sectionLevel);
+        return html`<p>rendue</p>`;
+      },
+    };
+    defineCard(spec);
+    const configs = [
+      { device_id: 'dev_enfant', title: 'Mon titre' },
+      { device_id: 'dev_enfant' },
+      // Un titre vide ne pose pas de h2 : les sections restent au niveau 2.
+      { device_id: 'dev_enfant', title: '' },
+    ];
+    const cartes = await Promise.all(
+      configs.map((config) =>
+        mountCard(
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ce spec est enregistré ci-dessus ; ce fichier de test n'augmente pas HTMLElementTagNameMap pour cette balise supplémentaire.
+          'carnet-scolaire-test-niveau' as 'carnet-scolaire-test',
+          config,
+          makeHass([])
+        )
+      )
+    );
+    expect(vus.get('Mon titre')).toBe(3);
+    expect(vus.get('undefined')).toBe(2);
+    expect(vus.get('')).toBe(2);
+    // Le socle et le niveau ne se contredisent pas : un h2 seulement sous titre.
+    expect(cartes.map((el) => el.shadowRoot?.querySelector('h2') !== null)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(cartes.every((el) => text(el).includes('rendue'))).toBe(true);
+  });
+});
+
 describe('defineCard', () => {
+  it('avertit en console quand une autre copie du paquet a déjà défini la balise', () => {
+    const balise = 'carnet-scolaire-test-double';
+    customElements.define(balise, class extends HTMLElement {});
+    const avertir = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      defineCard({ ...SPEC, type: balise });
+      expect(avertir).toHaveBeenCalledTimes(1);
+      expect(String(avertir.mock.calls[0]?.[0])).toContain(balise);
+    } finally {
+      avertir.mockRestore();
+    }
+  });
+
+  it('n’avertit pas quand cette même copie redéfinit sa propre carte', () => {
+    const avertir = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      defineCard(SPEC);
+      expect(avertir).not.toHaveBeenCalled();
+      expect(customElements.get(SPEC.type)).toBeDefined();
+    } finally {
+      avertir.mockRestore();
+    }
+  });
+
   it('enregistre la carte dans window.customCards', () => {
     const cards = window.customCards ?? [];
     expect(cards.some((c) => c.type === 'carnet-scolaire-test')).toBe(true);

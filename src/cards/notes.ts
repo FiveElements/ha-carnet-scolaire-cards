@@ -1,7 +1,7 @@
 import { html, type TemplateResult } from 'lit';
 import type { CardSpec, EntityKey, CarnetCardConfig, RenderCtx, Translate } from '../core/types';
 import { compareInstants, formatCalendarPage, formatDayLabel, formatGrade } from '../core/format';
-import { calendarPage, emptyState, listRow, sourcesState } from '../core/ui/parts';
+import { calendarPage, emptyState, heading, listRow, sourcesState } from '../core/ui/parts';
 import { latestFirst, listAttr, sortedBy } from '../core/list';
 import { subjectAccent, subjectFilter, subjectKey } from '../core/subject-color';
 import { CLE_PIECE, champ, instanceOrigin, openAttachment } from '../core/attachments';
@@ -120,8 +120,9 @@ interface GradeDocument {
  */
 const documentsOf = (value: unknown): GradeDocument[] => {
   if (!Array.isArray(value)) return [];
+  const items: readonly unknown[] = value;
   const out: GradeDocument[] = [];
-  for (const item of value) {
+  for (const item of items) {
     if (item === null || typeof item !== 'object') continue;
     const brut = champ(item, 'name');
     const name = typeof brut === 'string' && brut.trim() !== '' ? brut.trim() : undefined;
@@ -284,9 +285,17 @@ export const SPEC: CardSpec<Config> = {
       role: GradeDocument['role'],
       bouton: HTMLButtonElement
     ): Promise<void> => {
-      const etat = bouton.closest('.devoirs-pieces')?.querySelector('.devoirs-piece-etat');
+      // Une demande à la fois : la pastille est grisée par `aria-disabled`
+      // et non par `disabled`, qui la retirait de la tabulation pendant que
+      // le focus était dessus. La garde est donc ici, pas dans le navigateur.
+      if (bouton.getAttribute('aria-disabled') === 'true') return;
+      // La région d'état est la sœur qui suit la liste des pastilles, et non
+      // un de ses éléments : un enfant de `role="list"` doit être un élément
+      // de liste.
+      const suivant = bouton.closest('.devoirs-pieces')?.nextElementSibling;
+      const etat = suivant?.classList.contains('devoirs-piece-etat') === true ? suivant : undefined;
       if (etat) etat.textContent = '';
-      bouton.disabled = true;
+      bouton.setAttribute('aria-disabled', 'true');
       let message: string | undefined;
       try {
         message = await openAttachment(ctx, appareil, cle, origine, {
@@ -305,16 +314,17 @@ export const SPEC: CardSpec<Config> = {
                 : ctx.t('notes.document_unavailable'),
         });
       } finally {
-        bouton.disabled = false;
+        bouton.removeAttribute('aria-disabled');
       }
       if (etat && message !== undefined) etat.textContent = message;
     };
     // Les pastilles des documents, sous le détail chiffré. Les classes sont
     // celles des pièces de devoirs, pour un seul style : le libellé dit le
-    // rôle (« Sujet », « Corrigé »), le nom du fichier passe en `title`.
+    // rôle (« Sujet », « Corrigé »), le nom du fichier passe en `title` pour
+    // la souris ET en texte masqué visuellement, puisque l'infobulle n'est
+    // lue ni au doigt ni par un lecteur d'écran.
     const documentsRow = (docs: GradeDocument[]): TemplateResult | string => {
       if (docs.length === 0) return '';
-      const ouvrables = docs.some((d) => d.key !== undefined && appareil !== '');
       return html`<span class="devoirs-pieces" role="list" aria-label=${ctx.t('notes.documents')}
         >${docs.map((d) => {
           const libelle =
@@ -323,6 +333,13 @@ export const SPEC: CardSpec<Config> = {
               : d.role === 'correction'
                 ? ctx.t('notes.document_correction')
                 : (d.name ?? ctx.t('notes.document_open'));
+          // Le nom du fichier n'est rendu en texte masqué que s'il dit autre
+          // chose que le libellé : répété, il ferait lire deux fois la même
+          // chaîne.
+          const nom =
+            d.name !== undefined && d.name !== libelle
+              ? html`<span class="visually-hidden"> (${d.name})</span>`
+              : '';
           return html`<span class="devoirs-piece" role="listitem"
             >${
               d.key !== undefined && appareil !== ''
@@ -337,13 +354,13 @@ export const SPEC: CardSpec<Config> = {
                       }
                     }}
                   >
-                    ${libelle}
+                    ${libelle}${nom}
                   </button>`
-                : html`<span class="chip" title=${d.name ?? libelle}>${libelle}</span>`
+                : html`<span class="chip" title=${d.name ?? libelle}>${libelle}${nom}</span>`
             }</span
           >`;
-        })}${ouvrables ? html`<span class="devoirs-piece-etat" role="status"></span>` : ''}</span
-      >`;
+        })}</span
+      ><span class="devoirs-piece-etat" role="status"></span>`;
     };
     const latestBlocks: TemplateResult[] = [];
     const gradeRows: { key: string; row: TemplateResult }[] = [];
@@ -361,6 +378,7 @@ export const SPEC: CardSpec<Config> = {
       if (ctx.status(LATEST) === 'unavailable' && latestStatus) {
         latestBlocks.push(
           listRow({
+            role: 'listitem',
             // `notes.name` est le nom de la carte, pas le motif d'une note :
             // un libellé trompeur en repli. `notes.latest_grade` nomme
             // vraiment la ligne quand la matière elle-même est absente.
@@ -435,14 +453,19 @@ export const SPEC: CardSpec<Config> = {
         const title = typeof g.comment === 'string' ? g.comment.trim() : '';
         // L'appréciation du professeur, sous l'intitulé, en italique pour se
         // distinguer de lui : l'un est le nom du devoir, l'autre un avis.
+        // `<i>` et non `<em>` : l'italique est typographique, pas une
+        // emphase, et certains lecteurs d'écran changent de ton sur `<em>`.
+        // Aucune règle de styles.ts ne vise la classe : c'est la balise qui
+        // porte l'italique.
         const remark =
           c.show_remark !== false && typeof g.remark === 'string' ? g.remark.trim() : '';
         gradeRows.push({
           key,
           row: listRow({
+            role: 'listitem',
             primary: underHeading ? dateCell(g.date, date) : (g.subject ?? '—'),
             secondary: secondaryOf(
-              [title, remark === '' ? '' : html`<em class="notes-appreciation">${remark}</em>`, facts],
+              [title, remark === '' ? '' : html`<i class="notes-appreciation">${remark}</i>`, facts],
               documentsOf(g.attachment_refs)
             ),
             trailing: g.status ?? formatGrade(g.value, g.out_of, ctx.language),
@@ -462,6 +485,7 @@ export const SPEC: CardSpec<Config> = {
         averageRows.push({
           key: subjectKey(a.subject),
           row: listRow({
+            role: 'listitem',
             primary: a.subject ?? '—',
             secondary:
               a.class_average != null
@@ -476,7 +500,11 @@ export const SPEC: CardSpec<Config> = {
       }
     }
 
-    blocks.push(...latestBlocks);
+    // Les notes et les moyennes dans un conteneur `role="list"`, chaque ligne
+    // en élément de liste : un lecteur d'écran annonce le nombre de lignes et
+    // peut sauter la liste d'un coup. Le conteneur n'est posé que s'il a des
+    // lignes, pour que le calcul du vide plus bas reste celui d'avant.
+    const listed: TemplateResult[] = [...latestBlocks];
     if (grouped) {
       // Chaque matière : son en-tête, puis ses notes. Une note dont la
       // matière n'a pas de moyenne publiée n'est pas perdue pour autant :
@@ -485,12 +513,13 @@ export const SPEC: CardSpec<Config> = {
       for (const a of averageRows) {
         if (placed.has(a.key)) continue;
         placed.add(a.key);
-        blocks.push(a.row, ...gradeRows.filter((g) => g.key === a.key).map((g) => g.row));
+        listed.push(a.row, ...gradeRows.filter((g) => g.key === a.key).map((g) => g.row));
       }
-      blocks.push(...gradeRows.filter((g) => !placed.has(g.key)).map((g) => g.row));
+      listed.push(...gradeRows.filter((g) => !placed.has(g.key)).map((g) => g.row));
     } else {
-      blocks.push(...gradeRows.map((g) => g.row), ...averageRows.map((a) => a.row));
+      listed.push(...gradeRows.map((g) => g.row), ...averageRows.map((a) => a.row));
     }
+    if (listed.length > 0) blocks.push(html`<div role="list">${listed}</div>`);
 
     if (wanted.includes('report_card') && ctx.status(REPORT) === 'ok') {
       // Forme confirmée sur la source de l'intégration (`_report_attributes`) :
@@ -499,11 +528,12 @@ export const SPEC: CardSpec<Config> = {
       // `comments` porte l'appréciation générale. L'état vaut le nombre de
       // matières, ou rien quand le bulletin n'est pas publié — c'est
       // `ctx.status` qui l'écarte alors, sans que la carte ait à le savoir.
-      blocks.push(html`<div class="title">${ctx.t('notes.section_report_card')}</div>`);
+      blocks.push(heading(ctx.sectionLevel, ctx.t('notes.section_report_card')));
       const general = listAttr<unknown>(ctx.attr(REPORT, 'comments'))
         .filter((line): line is string => typeof line === 'string' && line.trim() !== '')
         .join('\n');
       if (general) blocks.push(listRow({ primary: general, accent: NO_COLOR }));
+      const matieres: TemplateResult[] = [];
       for (const s of listAttr<ReportSubject>(ctx.attr(REPORT, 'subjects')).filter((r) =>
         keep(r.name)
       )) {
@@ -519,8 +549,9 @@ export const SPEC: CardSpec<Config> = {
             .filter((line): line is string => typeof line === 'string' && line.trim() !== '')
             .join('\n'),
         ].filter(Boolean);
-        blocks.push(
+        matieres.push(
           listRow({
+            role: 'listitem',
             primary: s.name ?? '—',
             secondary: parts.length > 0 ? parts.join(' · ') : undefined,
             trailing: formatGrade(s.student_average, undefined, ctx.language),
@@ -528,6 +559,7 @@ export const SPEC: CardSpec<Config> = {
           })
         );
       }
+      if (matieres.length > 0) blocks.push(html`<div role="list">${matieres}</div>`);
     }
 
     // La période en cours est une information transverse, pas une section :
