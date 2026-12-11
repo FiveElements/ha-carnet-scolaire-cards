@@ -692,9 +692,9 @@ describe('carte notes — la date des notes et le filtre par matière', () => {
     expect(rows).toEqual(['# 16/20', '16/20', '# 12/20', '11/20', '13/20', '9/20']);
     // Sous un en-tête, la date remplace la matière ; Histoire, sans en-tête,
     // garde la sienne.
-    // Une page de calendrier se lit par son `aria-label`, la date en toutes lettres.
+    // Une page de calendrier se lit par son texte masqué, la date en toutes lettres.
     const primaries = [...(el.shadowRoot?.querySelectorAll('.row .primary') ?? [])].map(
-      (p) => p.querySelector('time')?.getAttribute('aria-label') ?? p.textContent?.trim()
+      (p) => p.querySelector('time .visually-hidden')?.textContent ?? p.textContent?.trim()
     );
     expect(primaries).toEqual([
       'Maths',
@@ -721,7 +721,7 @@ describe('carte notes — la date des notes et le filtre par matière', () => {
       r.textContent?.includes('14,5/20')
     );
     const page = note?.querySelector('.primary time.page-calendrier');
-    expect(page?.getAttribute('aria-label')).toBe('samedi 5 septembre');
+    expect(page?.querySelector('.visually-hidden')?.textContent).toBe('samedi 5 septembre');
     expect(page?.getAttribute('datetime')).toBe('2026-09-05');
     // Deux lignes courtes : le mois abrégé, puis le jour.
     expect(page?.querySelector('.page-calendrier-mois')?.textContent).toBe('sept.');
@@ -785,6 +785,15 @@ describe('carte notes — la date des notes et le filtre par matière', () => {
 });
 
 const CLE = '0123456789abcdef';
+/** Le texte peint d'un nœud, sans ce qui n'est lu que par un lecteur d'écran. */
+const visible = (n: Element): string =>
+  [...n.childNodes]
+    // Les commentaires sont les marqueurs de Lit, pas du texte.
+    .filter((c) => c.nodeType !== Node.COMMENT_NODE)
+    .filter((c) => !(c instanceof Element && c.classList.contains('visually-hidden')))
+    .map((c) => c.textContent ?? '')
+    .join('')
+    .trim();
 const noteAvec = (extra: Record<string, unknown>) =>
   makeHass([
     {
@@ -849,7 +858,8 @@ describe('carte notes — min/max de la classe et documents du devoir', () => {
       noteAvec({ remark: 'Bon travail, continuez.', min: 5, max: 20 })
     );
     const secondary = el.shadowRoot?.querySelector('.row .secondary');
-    expect(secondary?.querySelector('em.notes-appreciation')?.textContent).toBe(
+    // `<i>` et non `<em>` : l'italique est typographique, pas une emphase.
+    expect(secondary?.querySelector('i.notes-appreciation')?.textContent).toBe(
       'Bon travail, continuez.'
     );
     expect(secondary?.textContent?.trim()).toBe(
@@ -873,7 +883,7 @@ describe('carte notes — min/max de la classe et documents du devoir', () => {
       { device_id: 'dev_enfant', sections: ['latest'] },
       noteAvec({ remark: null })
     );
-    expect(el.shadowRoot?.querySelector('em.notes-appreciation')).toBeNull();
+    expect(el.shadowRoot?.querySelector('.notes-appreciation')).toBeNull();
     expect(el.shadowRoot?.querySelector('.row .secondary')?.textContent?.trim()).toBe(
       'Contrôle n° 1\nClasse 13,04/20'
     );
@@ -900,8 +910,14 @@ describe('carte notes — min/max de la classe et documents du devoir', () => {
       })
     );
     const boutons = [...(el.shadowRoot?.querySelectorAll('.devoirs-piece button') ?? [])];
-    expect(boutons.map((b) => b.textContent?.trim())).toEqual(['Sujet', 'Corrigé']);
+    expect(boutons.map(visible)).toEqual(['Sujet', 'Corrigé']);
     expect(boutons.map((b) => b.getAttribute('title'))).toEqual(['sujet.pdf', 'corrige.pdf']);
+    // Le nom du fichier n'est plus seulement en infobulle, que ni le doigt ni
+    // le lecteur d'écran ne lisent : il est aussi en texte masqué.
+    expect(boutons.map((b) => b.querySelector('.visually-hidden')?.textContent?.trim())).toEqual([
+      '(sujet.pdf)',
+      '(corrige.pdf)',
+    ]);
     expect(text(el)).toContain('Contrôle n° 1');
   });
 
@@ -914,7 +930,9 @@ describe('carte notes — min/max de la classe et documents du devoir', () => {
       })
     );
     expect(el.shadowRoot?.querySelectorAll('.devoirs-piece button').length).toBe(0);
-    expect(el.shadowRoot?.querySelector('.devoirs-piece .chip')?.textContent?.trim()).toBe('Sujet');
+    const muette = el.shadowRoot?.querySelector('.devoirs-piece .chip');
+    expect(muette ? visible(muette) : '').toBe('Sujet');
+    expect(muette?.querySelector('.visually-hidden')?.textContent).toContain('sujet.pdf');
   });
 
   it('n’affiche aucun groupe de documents sur une liste vide', async () => {
@@ -1035,5 +1053,112 @@ describe('carte notes — min/max de la classe et documents du devoir', () => {
     });
     expect(onglet.close).toHaveBeenCalled();
     ouvrir.mockRestore();
+  });
+});
+
+describe('carte notes — accessibilité', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('rend la région d’état des documents hors de leur liste, toujours présente', async () => {
+    // Même avec un document muet (empreinte mal formée), la région existe :
+    // une région role="status" ajoutée au moment du message n'est pas
+    // annoncée par tous les lecteurs d'écran.
+    const el = await mountCard(
+      'carnet-scolaire-notes',
+      { device_id: 'dev_enfant', sections: ['latest'] },
+      noteAvec({
+        attachment_refs: [{ name: 'sujet.pdf', kind: 'local', key: 'pas-une-cle', role: 'subject' }],
+      })
+    );
+    const etat = el.shadowRoot?.querySelector('.devoirs-piece-etat[role="status"]');
+    expect(etat).not.toBeNull();
+    expect(etat?.closest('.devoirs-pieces')).toBeNull();
+    expect(etat?.previousElementSibling?.classList.contains('devoirs-pieces')).toBe(true);
+  });
+
+  it('grise le document par aria-disabled pendant la demande, sans perdre le bouton', async () => {
+    espionnerOuverture(faireOnglet());
+    // Le rejet est gardé pour plus tard : la demande reste en cours tant que
+    // le test ne l'a pas tranchée.
+    const garde: { refuser?: (raison: unknown) => void } = {};
+    const hass = noteAvec({
+      attachment_refs: [{ name: 'sujet.pdf', kind: 'local', key: CLE, role: 'subject' }],
+    });
+    const service = vi.fn<HomeAssistant['callService']>().mockReturnValue(
+      new Promise((_resolve, reject) => {
+        garde.refuser = reject;
+      })
+    );
+    hass.callService = service;
+    const el = await mountCard(
+      'carnet-scolaire-notes',
+      { device_id: 'dev_enfant', sections: ['latest'] },
+      hass
+    );
+    const bouton = el.shadowRoot?.querySelector('.devoirs-piece button');
+    expect(bouton).toBeInstanceOf(HTMLButtonElement);
+    if (!(bouton instanceof HTMLButtonElement)) return;
+    bouton.click();
+    await vi.waitFor(() => {
+      expect(bouton.getAttribute('aria-disabled')).toBe('true');
+    });
+    expect(bouton.disabled).toBe(false);
+    bouton.click();
+    expect(service).toHaveBeenCalledTimes(1);
+    garde.refuser?.({ code: 'x', message: 'x', translation_key: 'autre_chose' });
+    await vi.waitFor(() => {
+      expect(bouton.hasAttribute('aria-disabled')).toBe(false);
+    });
+  });
+
+  it('pose les notes en liste, chaque note en élément', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-notes',
+      { device_id: 'dev_enfant', sections: ['latest', 'subjects'] },
+      base()
+    );
+    const elements = [...(el.shadowRoot?.querySelectorAll('.row[role="listitem"]') ?? [])];
+    expect(elements).toHaveLength(3);
+    expect(elements.every((r) => r.parentElement?.getAttribute('role') === 'list')).toBe(true);
+  });
+
+  it('annonce l’intertitre du bulletin au niveau 3, et ses matières en liste', async () => {
+    const hass = makeHass([
+      {
+        key: 'sensor:overall_average',
+        entity_id: 'sensor.abc_moyenne_generale',
+        device: 'dev_enfant',
+        state: '13.5',
+        attributes: { out_of: 20 },
+      },
+      {
+        key: 'sensor:report_card',
+        entity_id: 'sensor.abc_bulletin',
+        device: 'dev_enfant',
+        state: '2',
+        attributes: {
+          subjects: [
+            { name: 'Mathématiques', student_average: 14.5 },
+            { name: 'Anglais', student_average: 16 },
+          ],
+        },
+      },
+    ]);
+    const el = await mountCard(
+      'carnet-scolaire-notes',
+      { device_id: 'dev_enfant', sections: ['report_card'] },
+      hass
+    );
+    // Sans titre de carte : h2 (RenderCtx.sectionLevel).
+    const titre = el.shadowRoot?.querySelector('.title');
+    expect(titre?.tagName).toBe('H2');
+    expect(titre?.textContent?.trim()).toBe('Bulletin');
+    const matieres = [...(el.shadowRoot?.querySelectorAll('[role="list"] > .row[role="listitem"]') ?? [])];
+    expect(matieres.map((r) => r.querySelector('.primary')?.textContent?.trim())).toEqual([
+      'Mathématiques',
+      'Anglais',
+    ]);
   });
 });

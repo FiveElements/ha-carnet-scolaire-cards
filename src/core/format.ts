@@ -33,9 +33,90 @@ export function formatTime(value: string | undefined, language: string, timeZone
   return dateTimeFormat(language, {
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    // `hourCycle` et non `hour12: false` : ce dernier laisse certains moteurs
+    // choisir le cycle `h24`, qui écrit minuit « 24:00 ». `h23` le fixe à
+    // « 00:00 » quelle que soit la langue.
+    hourCycle: 'h23',
     timeZone,
   }).format(d);
+}
+
+/**
+ * Le jour civil d'un instant dans un fuseau, sous la forme `AAAA-MM-JJ`.
+ *
+ * Assemblé à partir de `formatToParts`, jamais en lisant la sortie d'une
+ * langue qui « se trouve » écrire dans cet ordre (`en-CA`) : la forme d'une
+ * date mise en forme suit les données CLDR du moteur, qui ont déjà changé pour
+ * cette langue, alors que le découpage en parties est un contrat de l'API.
+ * Deux clés se comparent donc par égalité de chaînes, et s'ordonnent comme
+ * des chaînes.
+ */
+export function dayKey(date: Date, timeZone: string): string {
+  const parts = dateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`;
+}
+
+/** Une clé de jour `AAAA-MM-JJ`, les trois nombres capturés. */
+export const DAY_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Les trois nombres d'une clé `AAAA-MM-JJ`, sans passer par un fuseau, ou
+ * `undefined` si la clé n'en est pas une.
+ *
+ * La forme ne suffit pas : `2026-13-40` passe l'expression, et `Date.UTC`
+ * le reporterait sans broncher au 9 février 2027 — une date plausible et
+ * fausse. La clé n'est donc admise que si elle désigne un jour qui existe,
+ * c'est-à-dire si le jour reconstruit redonne la même chaîne. Une clé vide
+ * donnait auparavant `[0, 1, 1]`, soit le 1er janvier 1900.
+ */
+const dayParts = (key: string): [number, number, number] | undefined => {
+  const m = DAY_KEY.exec(key);
+  if (!m) return undefined;
+  const parts: [number, number, number] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const [y, mo, d] = parts;
+  const back = new Date(Date.UTC(y, mo - 1, d));
+  // `setUTCFullYear` : `Date.UTC` lit une année de 0 à 99 comme 1900 + année.
+  back.setUTCFullYear(y);
+  return back.toISOString().slice(0, 10) === key ? parts : undefined;
+};
+
+/**
+ * La clé du jour situé `days` jours plus loin (ou plus tôt, si négatif), ou
+ * `undefined` pour une clé mal formée — jamais une date inventée.
+ *
+ * Le calcul se fait en UTC, où aucun jour ne dure 23 ou 25 heures : une clé
+ * désigne un jour du calendrier, pas un instant, et le changement d'heure du
+ * fuseau d'affichage n'a donc pas à s'en mêler.
+ */
+export function shiftDayKey(key: string, days: number): string | undefined {
+  const parts = dayParts(key);
+  if (parts === undefined || !Number.isFinite(days)) return undefined;
+  const [y, m, d] = parts;
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/**
+ * Le rang d'un jour du calendrier (jours écoulés depuis le 1er janvier 1970),
+ * ou `undefined` pour une clé mal formée. La différence de deux rangs compte
+ * des jours civils, changements d'heure compris, là où une différence
+ * d'instants divisée par 24 h se trompe d'un jour autour d'eux.
+ *
+ * `undefined` et non `NaN` : un `NaN` se propage en silence dans une
+ * soustraction et toute comparaison le dit faux, alors que `undefined`
+ * oblige l'appelant, par le type, à décider quoi faire.
+ */
+export function dayNumber(key: string): number | undefined {
+  const parts = dayParts(key);
+  if (parts === undefined) return undefined;
+  const [y, m, d] = parts;
+  return Date.UTC(y, m - 1, d) / 86_400_000;
 }
 
 /**
@@ -70,14 +151,7 @@ export function formatTimeWithDay(
   const d = parseTimestamp(value);
   if (!d) return '';
   const time = formatTime(value, language, timeZone);
-  const jour = (x: Date): string =>
-    dateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(x);
-  if (jour(d) === jour(now)) return time;
+  if (dayKey(d, timeZone) === dayKey(now, timeZone)) return time;
   return `${time}, ${formatDayLabel(value, language, timeZone)}`;
 }
 
@@ -121,9 +195,21 @@ export function formatCalendarPage(
   };
 }
 
+/**
+ * Un instant dit relativement à maintenant : « dans 30 min », « il y a 2 h »,
+ * « demain », « dans 3 j ».
+ *
+ * Au-delà de la journée, l'écart se compte en **jours civils** dans le fuseau
+ * d'affichage, et non en tranches de 24 h. Un samedi à 23 h, un cours du lundi
+ * 8 h 30 est à 33 h 30 : arrondi en tranches, il était « dans 1 j », alors
+ * qu'il tombe après-demain. Les mêmes tranches se trompaient d'un jour autour
+ * des changements d'heure. `numeric: 'auto'` donne alors les mots propres à
+ * chaque langue (« demain », « après-demain », « hier »).
+ */
 export function formatRelative(
   value: string | undefined,
   language: string,
+  timeZone: string,
   now: Date = new Date()
 ): string {
   const d = parseTimestamp(value);
@@ -136,8 +222,15 @@ export function formatRelative(
   const rtf = relativeTimeFormat(language, { numeric: 'always', style: 'short' });
   if (Math.abs(deltaMin) < 60) return normalize(rtf.format(deltaMin, 'minute'));
   const deltaH = Math.round(deltaMin / 60);
-  if (Math.abs(deltaH) < 24) return normalize(rtf.format(deltaH, 'hour'));
-  return normalize(rtf.format(Math.round(deltaH / 24), 'day'));
+  // Deux clés sorties de `dayKey`, donc bien formées ; le repli à 0 ne sert
+  // qu'à satisfaire le type, et rabat au pire sur les heures.
+  const days = (dayNumber(dayKey(d, timeZone)) ?? 0) - (dayNumber(dayKey(now, timeZone)) ?? 0);
+  // Un écart arrondi à 24 h peut tenir dans le même jour civil (de 0 h 10 à
+  // 23 h 50) : « aujourd'hui » y serait moins précis que les heures.
+  if (Math.abs(deltaH) < 24 || days === 0) return normalize(rtf.format(deltaH, 'hour'));
+  return normalize(
+    relativeTimeFormat(language, { numeric: 'auto', style: 'short' }).format(days, 'day')
+  );
 
   /**
    * « maintenant » localisé : seul le cas « sous la minute » n'a pas de forme
@@ -326,6 +419,7 @@ export function durationToMinutes(
     case 'h':
     case 'hours':
       return value * 60;
+    case undefined:
     default:
       return undefined;
   }

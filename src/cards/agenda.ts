@@ -1,6 +1,13 @@
 import { html } from 'lit';
 import type { CardSpec, EntityKey, CarnetCardConfig, RenderCtx } from '../core/types';
-import { formatCalendarPage, formatTime, isDateOnly, parseTimestamp } from '../core/format';
+import {
+  dayKey,
+  formatCalendarPage,
+  formatTime,
+  isDateOnly,
+  parseTimestamp,
+  shiftDayKey,
+} from '../core/format';
 import { dateTimeFormat } from '../core/intl';
 import { calendarPage, emptyState, listRow, unavailableState } from '../core/ui/parts';
 import { subjectColor } from '../core/subject-color';
@@ -53,29 +60,27 @@ const asEvents = (value: unknown): SchoolEvent[] =>
     ? value.filter((v): v is SchoolEvent => typeof v === 'object' && v !== null)
     : [];
 
-/** Le jour calendaire `AAAA-MM-JJ` d'un instant, dans le fuseau d'affichage. */
-const dayKey = (d: Date, timeZone: string): string =>
-  dateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(
-    d
-  );
-
-/** La veille d'une date seule — pour rendre inclusive une fin exclusive. */
-const previousDay = (date: string): string => {
-  const d = new Date(`${date.trim()}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
-};
+/**
+ * La veille d'une date seule — pour rendre inclusive une fin exclusive —, ou
+ * `undefined` si la date n'existe pas au calendrier (`2026-13-40` passe
+ * `isDateOnly`, qui ne vérifie que la forme). Le jour calendaire d'un
+ * instant, lui, vient de `dayKey` (`format.ts`), qui assemble `AAAA-MM-JJ`
+ * par `formatToParts` au lieu de compter sur la forme qu'une langue donne à
+ * ses dates.
+ */
+const previousDay = (date: string): string | undefined => shiftDayKey(date.trim(), -1);
 
 /**
  * Le dernier jour d'une journée entière, inclusif. `end` absente, illisible
  * ou pas après `start` : l'évènement tient en un jour.
  */
 const lastDay = (e: SchoolEvent): string | undefined => {
-  if (!isDateOnly(e.start)) return undefined;
-  const start = e.start!.trim();
-  if (!isDateOnly(e.end)) return start;
-  const last = previousDay(e.end!);
-  return last > start ? last : start;
+  const { start: debut, end: fin } = e;
+  if (debut === undefined || !isDateOnly(debut)) return undefined;
+  const start = debut.trim();
+  if (fin === undefined || !isDateOnly(fin)) return start;
+  const last = previousDay(fin);
+  return last !== undefined && last > start ? last : start;
 };
 
 /**
@@ -129,10 +134,11 @@ const whenLine = (e: SchoolEvent, ctx: RenderCtx<Config>): string => {
           end: dayMonth(last, lang, tz),
         });
   }
+  const end = e.end;
   const startDate = parseTimestamp(start);
-  const endDate = parseTimestamp(e.end);
+  const endDate = parseTimestamp(end);
   if (!startDate) return '';
-  if (!endDate) {
+  if (!endDate || end === undefined) {
     return ctx.t('agenda.on_day_at', {
       date: dayMonth(start, lang, tz),
       time: formatTime(start, lang, tz),
@@ -142,14 +148,14 @@ const whenLine = (e: SchoolEvent, ctx: RenderCtx<Config>): string => {
     return ctx.t('agenda.on_day_time', {
       date: dayMonth(start, lang, tz),
       start: formatTime(start, lang, tz),
-      end: formatTime(e.end, lang, tz),
+      end: formatTime(end, lang, tz),
     });
   }
   return ctx.t('agenda.from_to_time', {
     start: dayMonth(start, lang, tz),
     start_time: formatTime(start, lang, tz),
-    end: dayMonth(e.end!, lang, tz),
-    end_time: formatTime(e.end, lang, tz),
+    end: dayMonth(end, lang, tz),
+    end_time: formatTime(end, lang, tz),
   });
 };
 
@@ -190,7 +196,12 @@ export const SPEC: CardSpec<Config> = {
     const limit = ctx.config.limit ?? DEFAULT_LIMIT;
 
     const events = asEvents(ctx.attr(NEXT_EVENT, 'items'))
-      .filter((e) => (e.title ?? '').trim() !== '' && parseTimestamp(e.start?.trim()) !== undefined)
+      // Prédicat de type : un titre non blanc et un début lisible garantissent
+      // que `title` et `start` sont des chaînes pour le rendu qui suit.
+      .filter(
+        (e): e is SchoolEvent & { title: string; start: string } =>
+          (e.title ?? '').trim() !== '' && parseTimestamp(e.start?.trim()) !== undefined
+      )
       .filter((e) => showHolidays || e.is_holiday !== true)
       .filter((e) => notOver(e, now, ctx.timeZone));
 
@@ -198,16 +209,19 @@ export const SPEC: CardSpec<Config> = {
       return emptyState(ctx.t(showHolidays ? 'agenda.empty' : 'agenda.empty_without_holidays'));
     }
 
-    return html`${events.slice(0, Math.max(limit, 0)).map((e) => {
-      const start = e.start!.trim();
+    // `role="list"` : le lecteur d'écran annonce le nombre d'évènements et
+    // peut sauter la liste d'un coup.
+    return html`<div role="list">${events.slice(0, Math.max(limit, 0)).map((e) => {
+      const start = e.start.trim();
       const page = formatCalendarPage(start, ctx.language, ctx.timeZone);
       const when = whenLine(e, ctx);
       const facts = showCategory
         ? [e.category?.trim(), e.audience?.trim()].filter((s): s is string => !!s)
         : [];
       return listRow({
+        role: 'listitem',
         primary: page ? calendarPage(page, when, start) : when,
-        secondary: html`<strong>${e.title!.trim()}</strong><br />${when}${
+        secondary: html`<strong>${e.title.trim()}</strong><br />${when}${
             facts.length ? html`<br />${facts.join(' · ')}` : ''
           }${e.location?.trim() ? html`<br />${e.location.trim()}` : ''}`,
         // La couleur de la famille PRONOTE, en liseré seulement — comme la
@@ -216,6 +230,6 @@ export const SPEC: CardSpec<Config> = {
         // sombre. `null` réserve la gouttière sans la colorer.
         accent: subjectColor(e.color) ?? null,
       });
-    })}`;
+    })}</div>`;
   },
 };

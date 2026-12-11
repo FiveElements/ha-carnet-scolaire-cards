@@ -175,7 +175,7 @@ const liensPieces = (el: HTMLElement & MountableElement): HTMLAnchorElement[] =>
         out.push({ titre: (n.textContent ?? '').trim(), jours: [] });
         continue;
       }
-      const groupe = out[out.length - 1];
+      const groupe = out.at(-1);
       if (!groupe) continue;
       // L'échéance se lit dans `.primary` et non dans `.trailing` : groupée
       // par matière, c'est elle qui TITRE la ligne, la matière étant déjà
@@ -2374,9 +2374,11 @@ describe('carte devoirs — la deuxième vague d’audit du 10 septembre 2026', 
         ],
       })
     );
-    const entetes = Array.from(el.shadowRoot?.querySelectorAll('[role="heading"]') ?? []);
+    // Sans titre de carte, les intertitres sont des h2 : un h3 sans h2
+    // au-dessus sauterait un niveau (voir RenderCtx.sectionLevel).
+    const entetes = Array.from(el.shadowRoot?.querySelectorAll('h2, h3') ?? []);
     expect(entetes.length).toBe(2);
-    expect(entetes.every((n) => n.getAttribute('aria-level') === '3')).toBe(true);
+    expect(entetes.every((n) => n.tagName === 'H2')).toBe(true);
     // Appariement : ce sont bien les intertitres, pas autre chose.
     expect(entetes.every((n) => n.classList.contains('title'))).toBe(true);
   });
@@ -2985,7 +2987,10 @@ describe('carte devoirs — l’adresse d’un fichier se demande au clic', () =
       expect(etatPieces(el)).toContain(attendu);
     });
     expect(onglet.close).toHaveBeenCalled();
+    // La garde est levée une fois la demande finie : ni `disabled` ni
+    // `aria-disabled` ne restent posés.
     expect(boutonPiece(el)?.disabled).toBe(false);
+    expect(boutonPiece(el)?.hasAttribute('aria-disabled')).toBe(false);
   });
 
   it('dit que le navigateur a bloqué l’onglet, au lieu de se taire', async () => {
@@ -3063,5 +3068,141 @@ describe('carte devoirs — l’adresse d’un fichier se demande au clic', () =
     expect(liensPieces(el).map((a) => a.getAttribute('href'))).toEqual([
       ORIGINE_INSTANCE + CHEMIN,
     ]);
+  });
+});
+
+describe('carte devoirs — accessibilité de la liste, de la case et des pièces', () => {
+  const CLE = '0123456789abcdef';
+  const LOCALE = [{ name: 'sujet.pdf', kind: 'local', key: CLE }];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('donne à la case « fait » un nom qui dit la matière ET l’échéance', async () => {
+    // Groupée par échéance, la ligne ne dit que la matière : une liste de
+    // cases nommées seulement « Maths » ne dirait pas laquelle on coche.
+    const el = await mountCard(
+      'carnet-scolaire-devoirs',
+      { device_id: 'dev_enfant' },
+      withTodoList({ items }, 4)
+    );
+    const cases = Array.from(el.shadowRoot?.querySelectorAll('input[type="checkbox"]') ?? []);
+    expect(cases).toHaveLength(2);
+    const nom = cases[0]?.getAttribute('aria-label') ?? '';
+    expect(nom).toContain('Maths');
+    expect(nom).toContain('pour le');
+    expect(nom).toContain('septembre');
+  });
+
+  it('enveloppe la case SEULE dans un label, le titre reste dehors', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-devoirs',
+      { device_id: 'dev_enfant' },
+      withTodoList({ items }, 4)
+    );
+    const label = el.shadowRoot?.querySelector('input[type="checkbox"]')?.closest('label');
+    expect(label).not.toBeNull();
+    expect(label?.classList.contains('devoirs-fait')).toBe(true);
+    // Le label ne contient que la case : aucun texte.
+    expect(label?.textContent?.trim()).toBe('');
+    // Le titre est à côté, dans le même intitulé de ligne.
+    expect(label?.closest('.primary')?.textContent).toContain('Maths');
+  });
+
+  it('ne coche rien quand on touche le titre, coche quand on touche la case', async () => {
+    // Englobé dans le label, l'intitulé cochait le devoir : une écriture
+    // todo.update_item déclenchée par un geste de lecture.
+    const hass = withTodoList({ items }, 4);
+    const spy = vi.fn().mockResolvedValue(undefined);
+    hass.callService = spy;
+    const el = await mountCard('carnet-scolaire-devoirs', { device_id: 'dev_enfant' }, hass);
+    const box = el.shadowRoot?.querySelector('input[type="checkbox"]');
+    const primary = box?.closest('.primary');
+    const titre = Array.from(primary?.childNodes ?? []).find(
+      (n) => n !== box?.closest('label') && (n.textContent ?? '').includes('Maths')
+    );
+    expect(titre).toBeDefined();
+    if (titre instanceof HTMLElement) titre.click();
+    else primary?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await el.updateComplete;
+    expect(spy).not.toHaveBeenCalled();
+    expect(box instanceof HTMLInputElement && box.checked).toBe(false);
+
+    if (box instanceof HTMLInputElement) box.click();
+    await el.updateComplete;
+    expect(spy).toHaveBeenCalledWith(
+      'todo',
+      'update_item',
+      expect.objectContaining({ status: 'completed' }),
+      expect.objectContaining({ entity_id: 'todo.abc_devoirs' })
+    );
+  });
+
+  it('pose chaque ligne de devoir comme élément d’une liste', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-devoirs',
+      { device_id: 'dev_enfant' },
+      hw({ items })
+    );
+    const lignes = Array.from(el.shadowRoot?.querySelectorAll('.row[role="listitem"]') ?? []);
+    expect(lignes).toHaveLength(2);
+    expect(lignes.every((l) => l.parentElement?.getAttribute('role') === 'list')).toBe(true);
+    // Les intertitres restent hors des listes, au niveau 2 faute de titre
+    // de carte.
+    const titresDeGroupe = Array.from(el.shadowRoot?.querySelectorAll('h2.title, h3.title') ?? []);
+    expect(titresDeGroupe.length).toBeGreaterThan(0);
+    expect(titresDeGroupe.every((t) => t.tagName === 'H2')).toBe(true);
+    expect(titresDeGroupe.every((t) => t.parentElement?.getAttribute('role') !== 'list')).toBe(
+      true
+    );
+  });
+
+  it('rend la région d’état des pièces HORS de la liste, juste après elle', async () => {
+    // Un enfant de role="list" doit être un élément de liste : la région
+    // d'état y était posée en dernier enfant.
+    const el = await monter(LOCALE, vi.fn<HomeAssistant['callService']>());
+    const etat = el.shadowRoot?.querySelector('.devoirs-piece-etat');
+    expect(etat).not.toBeNull();
+    expect(etat?.getAttribute('role')).toBe('status');
+    // Hors de la liste des pastilles — la ligne entière, elle, est un
+    // élément de la liste des devoirs.
+    expect(etat?.closest('.devoirs-pieces')).toBeNull();
+    expect(etat?.previousElementSibling?.classList.contains('devoirs-pieces')).toBe(true);
+  });
+
+  it('rend la région d’état même sans pièce ouvrable', async () => {
+    const el = await monter([], vi.fn<HomeAssistant['callService']>());
+    // Appariement positif : la pastille muette est bien là.
+    expect(pastillesPieces(el).map((n) => n.textContent?.trim())).toEqual(['sujet.pdf']);
+    expect(el.shadowRoot?.querySelector('.devoirs-piece-etat[role="status"]')).not.toBeNull();
+  });
+
+  it('grise la pastille par aria-disabled pendant la demande, sans la retirer du focus', async () => {
+    espionnerOuverture(faireOnglet());
+    // Le rejet est gardé pour plus tard : la demande reste en cours tant que
+    // le test ne l'a pas tranchée.
+    const garde: { refuser?: (raison: unknown) => void } = {};
+    const service = vi.fn<HomeAssistant['callService']>().mockReturnValue(
+      new Promise((_resolve, reject) => {
+        garde.refuser = reject;
+      })
+    );
+    const el = await monter(LOCALE, service);
+    const bouton = boutonPiece(el);
+    bouton?.click();
+    await vi.waitFor(() => {
+      expect(bouton?.getAttribute('aria-disabled')).toBe('true');
+    });
+    // Le bouton reste un bouton actif pour le navigateur : il garde le focus.
+    expect(bouton?.disabled).toBe(false);
+    expect(boutonPiece(el)).toBe(bouton);
+    // Un second clic pendant la demande n'en lance pas une seconde.
+    bouton?.click();
+    expect(service).toHaveBeenCalledTimes(1);
+    garde.refuser?.({ code: 'x', message: 'x', translation_key: 'autre_chose' });
+    await vi.waitFor(() => {
+      expect(bouton?.hasAttribute('aria-disabled')).toBe(false);
+    });
   });
 });

@@ -76,12 +76,20 @@ const lignes = (el: HTMLElement) =>
     return {
       repas: l.classList.contains('jour-repas'),
       courant: l.classList.contains('jour-courant'),
-      heures: [...l.querySelectorAll('.jour-heures span')].map((s) => s.textContent?.trim() ?? ''),
+      // Les horaires visibles, en `<time>`. La phrase « de … à … » qui les
+      // remplace pour un lecteur d'écran est lue à part, par `phrase`.
+      heures: [...l.querySelectorAll('.jour-heures time')].map((s) => s.textContent?.trim() ?? ''),
+      datetimes: [...l.querySelectorAll('.jour-heures time')].map(
+        (s) => s.getAttribute('datetime') ?? ''
+      ),
+      phrase: l.querySelector('.jour-heures .visually-hidden')?.textContent?.trim() ?? '',
+      role: l.getAttribute('role'),
+      ariaCurrent: l.getAttribute('aria-current'),
       // Les infobulles des deux horaires. Depuis le retrait du « ≈ », c'est
       // la SEULE trace qu'une heure de fin est calculée et non donnée : les
       // deux cas rendent désormais le même texte, et un test qui ne lirait
       // que `heures` ne distinguerait plus rien.
-      infobulles: [...l.querySelectorAll('.jour-heures span')].map(
+      infobulles: [...l.querySelectorAll('.jour-heures time')].map(
         (s) => s.getAttribute('title') ?? ''
       ),
       matiere: l.querySelector('.jour-matiere')?.textContent?.trim() ?? '',
@@ -117,7 +125,9 @@ const entete = (el: HTMLElement) => {
   return e
     ? {
         date: e.querySelector('.jour-date')?.textContent?.trim() ?? '',
-        bornes: e.querySelector('.jour-bornes')?.textContent?.trim() ?? '',
+        // La forme visible ; la phrase pour lecteur d'écran est à côté.
+        bornes: e.querySelector('.jour-bornes [aria-hidden="true"]')?.textContent?.trim() ?? '',
+        bornesPhrase: e.querySelector('.jour-bornes .visually-hidden')?.textContent?.trim() ?? '',
         infobulle: e.querySelector('.jour-bornes')?.getAttribute('title') ?? '',
       }
     : undefined;
@@ -208,15 +218,19 @@ const monterSemaine = (
 const fleches = (el: HTMLElement) =>
   [...(el.shadowRoot?.querySelectorAll('.jour-fleche') ?? [])].map((b) => ({
     libelle: b.getAttribute('aria-label') ?? '',
-    eteinte: b instanceof HTMLButtonElement ? b.disabled : false,
+    // Éteinte par `aria-disabled` : la flèche garde le focus au bord de la
+    // fenêtre, `disabled` l'aurait retirée de la tabulation.
+    eteinte: b.getAttribute('aria-disabled') === 'true',
+    retireeDuFocus: b instanceof HTMLButtonElement ? b.disabled : true,
   }));
 
 /**
  * Clique une flèche et attend le repeint.
  *
- * `click()` sur un bouton désactivé ne déclenche rien, par le navigateur
- * lui-même : un test qui clique une flèche éteinte et constate que rien n'a
- * bougé mesure donc bien le `disabled`, pas une coïncidence.
+ * Une flèche éteinte n'est plus `disabled` mais `aria-disabled` : le clic
+ * lui parvient, et c'est le gestionnaire qui l'écarte faute de destination.
+ * Un test qui clique une flèche éteinte et constate que rien n'a bougé mesure
+ * donc cette garde-là.
  */
 type Carte = HTMLElementTagNameMap['carnet-scolaire-journee'];
 
@@ -815,7 +829,7 @@ describe('carte vue journée — la navigation d’un jour à l’autre', () => 
     const f = fleches(el);
     expect(f[0]?.eteinte).toBe(true);
     expect(f[1]?.eteinte).toBe(false);
-    // La flèche éteinte ne bouge rien : le navigateur ne délivre pas le clic.
+    // La flèche éteinte ne bouge rien : le gestionnaire écarte le clic.
     await cliquer(el, 0);
     expect(entete(el)?.date).toBe('lundi 7 septembre');
   });
@@ -1258,5 +1272,75 @@ describe('carte vue journée — day_offset, la fenêtre glissante', () => {
     // Et c'est bien le capteur du JOUR qui la sert, pas la semaine : la
     // condition porte sur le jour affiché, pas sur le curseur.
     expect(lignes(el).map((x) => x.matiere)).toEqual(['Maths', 'Histoire', 'Repas', 'Anglais']);
+  });
+});
+
+describe('carte vue journée — accessibilité', () => {
+  it('marque le créneau courant par aria-current="time", en plus de la classe', async () => {
+    testClock.now = '2026-09-09T08:30:00+02:00';
+    const l = lignes(await monter({}));
+    expect(l[0]?.courant).toBe(true);
+    expect(l[0]?.ariaCurrent).toBe('time');
+    // Les autres créneaux ne portent pas l'attribut du tout.
+    expect(l[1]?.ariaCurrent).toBeNull();
+  });
+
+  it('pose la grille en liste, chaque créneau — repas compris — en élément', async () => {
+    const el = await monter({});
+    expect(el.shadowRoot?.querySelector('.jour')?.getAttribute('role')).toBe('list');
+    const l = lignes(el);
+    expect(l.length).toBe(4);
+    expect(l.every((x) => x.role === 'listitem')).toBe(true);
+  });
+
+  it('dit les horaires en phrase et les porte en <time datetime>', async () => {
+    const l = lignes(await monter({}));
+    expect(l[0]?.phrase).toBe('De 08:00 à 09:00');
+    expect(l[0]?.datetimes).toEqual(['2026-09-09T08:00:00+02:00', '2026-09-09T09:00:00+02:00']);
+    // La paire visible reste celle d'avant.
+    expect(l[0]?.heures).toEqual(['08:00', '09:00']);
+  });
+
+  it('rend en texte masqué la fin déduite que seule l’infobulle disait', async () => {
+    const l = lignes(await monter({}, [{ ...JOURNEE[0], end_inferred: true }]));
+    expect(l[0]?.phrase).toContain('De 08:00 à 09:00');
+    expect(l[0]?.phrase).toContain('déduite');
+    // Et aucun marqueur visible n'est revenu.
+    expect(l[0]?.heures[1]).toBe('09:00');
+  });
+
+  it('rend en texte masqué la position approximative du repas', async () => {
+    const el = await monter({}, [{ ...JOURNEE[1], end_inferred: true }, JOURNEE[2]]);
+    const repas = el.shadowRoot?.querySelector('.jour-repas .jour-matiere .visually-hidden');
+    expect(repas?.textContent).toContain('approximative');
+    expect(lignes(el).find((x) => x.repas)?.matiere).toContain('Repas');
+  });
+
+  it('dit les bornes de la journée en phrase', async () => {
+    const el = await mountCard(
+      'carnet-scolaire-journee',
+      { device_id: 'dev_enfant' },
+      jourAvecBornes(JOURNEE, '2026-09-09T08:00:00+02:00', '2026-09-09T14:30:00+02:00')
+    );
+    expect(entete(el)?.bornesPhrase).toBe('De 08:00 à 14:30');
+    expect(entete(el)?.bornes).toBe('08:00 – 14:30');
+  });
+
+  it('annonce la date affichée quand elle change sous le focus', async () => {
+    testClock.now = '2026-09-09T09:30:00+02:00';
+    const el = await monterSemaine();
+    const date = el.shadowRoot?.querySelector('.jour-date');
+    expect(date?.getAttribute('aria-live')).toBe('polite');
+    expect(date?.textContent?.trim()).toBe('mercredi 9 septembre');
+  });
+
+  it('laisse une flèche éteinte dans la tabulation, sans la rendre active', async () => {
+    testClock.now = '2026-09-07T09:00:00+02:00';
+    const el = await monterSemaine({}, LUNDI);
+    const f = fleches(el);
+    expect(f[0]?.eteinte).toBe(true);
+    expect(f[0]?.retireeDuFocus).toBe(false);
+    // Appariement positif : l'autre flèche est bien active.
+    expect(f[1]?.eteinte).toBe(false);
   });
 });

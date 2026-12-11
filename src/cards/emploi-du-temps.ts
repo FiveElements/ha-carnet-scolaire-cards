@@ -1,7 +1,7 @@
 import { html, type TemplateResult } from 'lit';
 import type { CardSpec, EntityKey, CarnetCardConfig, RenderCtx, Translate } from '../core/types';
 import { formatDayLabel, formatTime, parseTimestamp } from '../core/format';
-import { chip, emptyState, listRow } from '../core/ui/parts';
+import { chip, emptyState, heading, listRow } from '../core/ui/parts';
 import { listAttr, sortedBy } from '../core/list';
 import { isCanceled, statusLabel, teachersOf, type Lesson } from '../core/lesson';
 import { subjectAccent } from '../core/subject-color';
@@ -170,13 +170,23 @@ export const SPEC: CardSpec<Config> = {
     // exactement celui d'avant.
     const notInClass = ctx.status(IN_CLASS) === 'ok' && ctx.entity(IN_CLASS)?.state === 'off';
 
+    // Les créneaux d'un même jour forment une liste `role="list"`, fermée à
+    // chaque intertitre : un lecteur d'écran annonce le nombre de cours du
+    // jour et peut passer au jour suivant d'un seul saut.
+    let lignes: TemplateResult[] = [];
+    const fermerListe = (): void => {
+      if (lignes.length > 0) out.push(html`<div role="list">${lignes}</div>`);
+      lignes = [];
+    };
+
     for (const l of sorted) {
       // En mode semaine, un intertitre par jour.
       if (c.range === 'week') {
         const label = formatDayLabel(l.start, lang, tz);
         if (label && label !== currentDay) {
           currentDay = label;
-          out.push(html`<div class="title">${label}</div>`);
+          fermerListe();
+          out.push(heading(ctx.sectionLevel, label));
         }
       }
 
@@ -214,8 +224,9 @@ export const SPEC: CardSpec<Config> = {
         .filter(Boolean)
         .join(' · ');
 
-      out.push(
+      lignes.push(
         listRow({
+          role: 'listitem',
           primary: html`${formatTime(l.start, lang, tz)} ${l.subject ?? '—'}`,
           secondary: details || undefined,
           trailing: badges.length > 0 ? html`${badges}` : undefined,
@@ -229,6 +240,7 @@ export const SPEC: CardSpec<Config> = {
         })
       );
     }
+    fermerListe();
 
     return html`${out}`;
   },

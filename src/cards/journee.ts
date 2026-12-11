@@ -1,6 +1,14 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import type { CardSpec, EntityKey, CarnetCardConfig, RenderCtx, Translate } from '../core/types';
-import { formatDayLabel, formatTime, parseTimestamp } from '../core/format';
+import {
+  DAY_KEY,
+  dayKey as dayKeyOf,
+  dayNumber,
+  formatDayLabel,
+  formatTime,
+  parseTimestamp,
+  shiftDayKey,
+} from '../core/format';
 import { chip, emptyState } from '../core/ui/parts';
 import { listAttr, sortedBy } from '../core/list';
 import { isCanceled, statusLabel, teachersOf, type Lesson } from '../core/lesson';
@@ -286,28 +294,14 @@ const minutesOfDay = (date: Date, timeZone: string): number => {
    L'arithmétique de calendrier passe par `Date.UTC`, qui ne connaît aucun
    changement d'heure : on manipule des numéros de jour, pas des durées. */
 
-/** La clé de jour civil d'un instant, dans le fuseau de la carte. */
-const dayKeyOf = (date: Date, timeZone: string): string => {
-  const parts = dateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
-  const get = (type: string): string => parts.find((part) => part.type === type)?.value ?? '';
-  return `${get('year')}-${get('month')}-${get('day')}`;
-};
-
-const DAY_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
-const pad2 = (value: number): string => String(value).padStart(2, '0');
-
-/** La clé de jour décalée de `days` jours. */
-const shiftDayKey = (key: string, days: number): string => {
-  const m = DAY_KEY.exec(key);
-  if (!m) return key;
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days));
-  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
-};
+/* La clé de jour civil d'un instant (`dayKeyOf`), son décalage
+   (`shiftDayKey`) et son numéro (`dayNumber`) viennent de `format.ts`, que
+   les cartes devoirs et agenda partagent : trois copies de la même
+   arithmétique finissent par diverger. Toutes les clés manipulées ici sortent
+   de `dayKeyOf`, donc sont bien formées ; les deux fonctions rendent
+   pourtant `undefined` sur une clé qui ne l'est pas, et les appelants
+   ci-dessous le traitent plutôt que de le supposer impossible. L'expression
+   `DAY_KEY` vient du même module. */
 
 /**
  * Un instant qui tombe bien ce jour-là, dans le fuseau de la carte.
@@ -358,13 +352,6 @@ const daysOf = (lessons: Lesson[], timeZone: string): string[] => {
   return sortedBy([...keys], (a, b) => (a < b ? -1 : a > b ? 1 : 0));
 };
 
-/** Le numéro de jour d'une clé, pour compter des jours entre deux dates. */
-const dayNumber = (key: string): number | undefined => {
-  const m = DAY_KEY.exec(key);
-  if (!m) return undefined;
-  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86_400_000;
-};
-
 /**
  * La destination d'une flèche depuis le jour affiché, ou `undefined` quand il
  * n'y en a pas — auquel cas la flèche est désactivée.
@@ -382,13 +369,13 @@ const dayNumber = (key: string): number | undefined => {
  */
 const stepTo = (from: string, delta: 1 | -1, days: string[]): string | undefined => {
   const firstDay = days[0];
-  const lastDay = days[days.length - 1];
+  const lastDay = days.at(-1);
   if (firstDay === undefined || lastDay === undefined) return undefined;
   const next = shiftDayKey(from, delta);
-  if (next >= firstDay && next <= lastDay) return next;
+  if (next !== undefined && next >= firstDay && next <= lastDay) return next;
   if (delta === 1) return days.find((day) => day > from);
   const before = days.filter((day) => day < from);
-  return before[before.length - 1];
+  return before.at(-1);
 };
 
 /**
@@ -748,7 +735,7 @@ export const SPEC: CardSpec<Config> = {
     // quoi les flèches d'une carte « demain » repartiraient d'aujourd'hui et
     // le bouton de retour la ramènerait sur le jour d'une autre carte.
     const offset = dayOffsetOf(c.day_offset);
-    const originKey = offset === 0 ? baseKey : shiftDayKey(baseKey, offset);
+    const originKey = offset === 0 ? baseKey : (shiftDayKey(baseKey, offset) ?? baseKey);
 
     // Le curseur est un décalage : il dérive quand l'origine bouge sous lui,
     // à minuit comme à l'heure du saut. Hors de la fenêtre collectée, il
@@ -758,8 +745,8 @@ export const SPEC: CardSpec<Config> = {
     // afficher, et le cas du décalage est traité plus bas, avec une phrase
     // plutôt qu'un repli silencieux.
     const first = days[0];
-    const last = days[days.length - 1];
-    const wanted = shiftDayKey(originKey, cursor);
+    const last = days.at(-1);
+    const wanted = shiftDayKey(originKey, cursor) ?? originKey;
     const drifted =
       cursor !== 0 &&
       first !== undefined &&
@@ -811,7 +798,9 @@ export const SPEC: CardSpec<Config> = {
      * signe présent partout ne distingue plus rien — il ne restait que le
      * bruit. L'information n'est pas perdue pour autant : le `title` la porte,
      * il n'a jamais dépendu du glyphe, et il reste la seule chose à lire pour
-     * savoir si une heure est donnée ou calculée. La carte prochain cours,
+     * savoir si une heure est donnée ou calculée — doublé d'un texte masqué
+     * visuellement, puisque ni le doigt ni le lecteur d'écran ne lisent une
+     * infobulle. La carte prochain cours,
      * elle, garde son « ≈ » : elle n'affiche qu'une heure de fin, pas
      * trente-sept.
      *
@@ -865,14 +854,19 @@ export const SPEC: CardSpec<Config> = {
         // `day_offset` au premier clic.
         const origin = dayNumber(originKey);
         const reachable = targetNumber !== undefined && origin !== undefined;
+        // Éteinte par `aria-disabled` et non par `disabled` : arrivé au bord
+        // de la fenêtre au clavier, `disabled` retirait la flèche de la
+        // tabulation sous le focus, qui retombait au début de la page. Le clic
+        // est donc écarté ici, faute de destination.
         return html`<button
           class="jour-fleche"
-          ?disabled=${!reachable}
+          aria-disabled=${reachable ? 'false' : 'true'}
           aria-label=${label}
           title=${label}
           @click=${() => {
-            if (targetNumber !== undefined && origin !== undefined)
+            if (targetNumber !== undefined && origin !== undefined) {
               ctx.setCursor(targetNumber - origin);
+            }
           }}
         >
           ${glyph}
@@ -883,7 +877,10 @@ export const SPEC: CardSpec<Config> = {
         <div class="jour-entete">
           <div class="jour-nav">
             ${navOn ? arrow(-1, '‹', ctx.t('journee.prev_day')) : ''}
-            <span class="jour-date">${day}</span>
+            <!-- aria-live : la date change sous le focus quand on clique une
+                 flèche, et sans annonce le lecteur d'écran ne dit pas sur
+                 quel jour on est arrivé. -->
+            <span class="jour-date" aria-live="polite">${day}</span>
             ${navOn ? arrow(1, '›', ctx.t('journee.next_day')) : ''}
             <!-- Le retour à aujourd'hui n'apparaît que lorsqu'on n'y est
                  plus : un bouton qui ne fait rien fatigue plus qu'il
@@ -907,7 +904,14 @@ export const SPEC: CardSpec<Config> = {
               : html`<span
                   class="jour-bornes"
                   title=${inferred ? ctx.t('common.inferred_time') : ''}
-                  >${from} – ${to}</span
+                  ><span class="visually-hidden"
+                    >${ctx.t('common.time_range', { start: from, end: to })}</span
+                  ><span aria-hidden="true">${from} – ${to}</span
+                  >${
+                    inferred
+                      ? html`<span class="visually-hidden">${ctx.t('common.inferred_time')}</span>`
+                      : ''
+                  }</span
                 >`
           }
         </div>
@@ -959,21 +963,56 @@ export const SPEC: CardSpec<Config> = {
     // collecte, élève dispensé.
     const notInClass = ctx.status(IN_CLASS) === 'ok' && ctx.entity(IN_CLASS)?.state === 'off';
 
+    /**
+     * Les deux horaires d'un créneau, en `<time>` portant l'instant lisible
+     * par une machine. La paire visible est masquée aux technologies
+     * d'assistance et remplacée par une phrase, « de 08:00 à 09:00 » : deux
+     * heures empilées se lisaient « 08:00 09:00 », sans dire laquelle
+     * commence. `inferredEnd` est la phrase de l'infobulle de fin, rendue
+     * aussi en texte masqué. Une borne illisible laisse la paire telle
+     * quelle, sans phrase : « de 08:00 à » serait pire que rien.
+     */
+    const hours = (start?: string, end?: string, inferredEnd = ''): TemplateResult => {
+      const from = formatTime(start, lang, tz);
+      const to = formatTime(end, lang, tz);
+      const phrase = from !== '' && to !== '';
+      return html`${
+        phrase
+          ? html`<span class="visually-hidden"
+              >${ctx.t('common.time_range', { start: from, end: to })}${
+                inferredEnd === '' ? '' : ` ${inferredEnd}`
+              }</span
+            >`
+          : ''
+      }<time datetime=${start ?? nothing} aria-hidden=${phrase ? 'true' : nothing}>${from}</time
+        ><time
+          datetime=${end ?? nothing}
+          aria-hidden=${phrase ? 'true' : nothing}
+          title=${inferredEnd}
+          >${to}</time
+        >`;
+    };
+
     const rows = slots.map((slot) => {
       if (slot.kind === 'meal') {
         return html`
-          <div class="jour-ligne jour-repas">
+          <div class="jour-ligne jour-repas" role="listitem">
             <div class="jour-heures">
               <!-- Pas de marqueur visible sur la borne gauche : l'infobulle
                    de la ligne, elle, dit que le creux vient d'une fin
                    déduite. -->
-              <span>${formatTime(slot.start, lang, tz)}</span>
-              <span>${formatTime(slot.end, lang, tz)}</span>
+              ${hours(slot.start, slot.end)}
             </div>
             <div class="jour-filet" aria-hidden="true"></div>
             <div class="jour-corps">
               <span class="jour-matiere" title=${mealInferred ? ctx.t('journee.meal_inferred') : ''}
-                >${c.meal_label ?? ctx.t('journee.meal')}</span
+                >${c.meal_label ?? ctx.t('journee.meal')}${
+                  mealInferred
+                    ? html`<span class="visually-hidden"
+                        >${ctx.t('journee.meal_inferred')}</span
+                      >`
+                    : ''
+                }</span
               >
             </div>
           </div>
@@ -1019,18 +1058,25 @@ export const SPEC: CardSpec<Config> = {
       if (l.exempted === true) badges.push(chip(ctx.t('journee.exempted')));
 
       return html`
-        <div class="jour-ligne ${current ? 'jour-courant' : ''}">
+        <div
+          class="jour-ligne ${current ? 'jour-courant' : ''}"
+          role="listitem"
+          aria-current=${current ? 'time' : nothing}
+        >
           <div class="jour-heures">
-            <span>${formatTime(l.start, lang, tz)}</span>
             <!-- L'heure de FIN. Quand l'intégration l'a déduite faute que le
                  serveur l'envoie, seule l'infobulle le dit : le glyphe qui la
                  précédait a été retiré sur demande du propriétaire, parce que
                  l'établissement de référence le produisait sur CHAQUE ligne.
                  Ne le remettez pas sans le mesurer : un marqueur que 37
-                 créneaux sur 37 portent n'avertit plus, il décore. -->
-            <span title=${l.end_inferred === true ? ctx.t('common.inferred_time') : ''}
-              >${formatTime(l.end, lang, tz)}</span
-            >
+                 créneaux sur 37 portent n'avertit plus, il décore. Le
+                 texte masqué qui double l'infobulle ne se voit pas : il ne
+                 rouvre pas la question du marqueur. -->
+            ${hours(
+              l.start,
+              l.end,
+              l.end_inferred === true ? ctx.t('common.inferred_time') : ''
+            )}
           </div>
           <!-- Le filet ENTRE les horaires et le corps : sur cette carte il
                sépare l'heure de la matière, il ne borde pas la ligne. C'est la
@@ -1069,6 +1115,6 @@ export const SPEC: CardSpec<Config> = {
     });
 
     return html`${header}
-      <div class="jour">${rows}</div>`;
+      <div class="jour" role="list">${rows}</div>`;
   },
 };

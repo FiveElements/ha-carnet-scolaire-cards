@@ -164,3 +164,33 @@ describe('CarnetCardEditor — diagnostic de résolution', () => {
     expect(el.shadowRoot?.querySelector('ha-form')).not.toBeNull();
   });
 });
+
+const schemaOf = (el: HTMLElement): unknown =>
+  Reflect.get(el.shadowRoot?.querySelector('ha-form') ?? {}, 'schema');
+
+describe('CarnetCardEditor — schéma mémoïsé', () => {
+  it('garde le même tableau quand seul l’objet hass change', async () => {
+    const hass = makeHass([]);
+    const el = await mount({ device_id: 'dev_enfant' }, hass);
+    const avant = schemaOf(el);
+    expect(Array.isArray(avant)).toBe(true);
+    // Home Assistant pose un objet hass neuf à chaque évènement de la maison.
+    el.hass = { ...hass };
+    await el.updateComplete;
+    expect(schemaOf(el)).toBe(avant);
+  });
+
+  it('le reconstruit quand la langue ou la configuration change', async () => {
+    const hass = makeHass([]);
+    const el = await mount({ device_id: 'dev_enfant' }, hass);
+    const avant = schemaOf(el);
+    el.hass = { ...hass, language: 'it' };
+    await el.updateComplete;
+    const apresLangue = schemaOf(el);
+    expect(apresLangue).not.toBe(avant);
+    el.setConfig({ type: 'custom:x', device_id: 'dev_enfant', title: 'Autre' });
+    await el.updateComplete;
+    expect(schemaOf(el)).not.toBe(apresLangue);
+    expect(Array.isArray(schemaOf(el))).toBe(true);
+  });
+});

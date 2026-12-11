@@ -10,7 +10,8 @@
     "refresh_pending": "Demande envoyée",
     "of": "sur",
     "render_error": "Cette carte n'a pas pu s'afficher. Le détail est dans la console du navigateur.",
-    "inferred_time": "Heure de fin déduite par l'intégration : le serveur ne l'a pas fournie, et le calcul peut se tromper."
+    "inferred_time": "Heure de fin déduite par l'intégration : le serveur ne l'a pas fournie, et le calcul peut se tromper.",
+    "time_range": "De {start} à {end}"
   },
   "mode_collecte": {
     "name": "Mode de collecte",
@@ -21,7 +22,8 @@
     "no_modes": "Le sélecteur de mode ne propose aucun mode. Signalez-le : ce n'est pas un état normal.",
     "note": "Repasser en mode normal peut faire repartir la collecte immédiatement si des paliers sont en attente. Aucun appel ne part de l'affichage de cette carte.",
     "note_volatile": "Un forçage ne survit pas à un redémarrage de Home Assistant : le mode revient alors à ce que disent les options de l'intégration.",
-    "show_note": "Afficher l'avertissement sous les boutons"
+    "show_note": "Afficher l'avertissement sous les boutons",
+    "modes_label": "Forcer le mode de collecte"
   },
   "editor": {
     "device_id": "Enfant",

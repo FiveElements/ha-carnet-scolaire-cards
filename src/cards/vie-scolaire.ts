@@ -1,7 +1,7 @@
 import { html, type TemplateResult } from 'lit';
 import type { CardSpec, EntityKey, CarnetCardConfig, RenderCtx, Translate } from '../core/types';
 import { compareInstants, formatDayLabel, formatDuration, formatTime } from '../core/format';
-import { chip, emptyState, listRow, sourcesState } from '../core/ui/parts';
+import { chip, emptyState, heading, listRow, sourcesState } from '../core/ui/parts';
 import { latestFirst, listAttr, sortedBy } from '../core/list';
 
 type Section = 'absences' | 'delays' | 'punishments';
@@ -18,9 +18,11 @@ interface Absence {
    * PRONOTE écrit la durée d'une absence **déjà composée** — « 2h00 » — et
    * l'intégration la recopie telle quelle (`_absence_dict` : « ``hours``/
    * ``days``, never ``minutes`` »). C'est donc une chaîne, pas un nombre : la
-   * multiplier par 60 rendait « NaN h NaN » sur une vraie instance.
+   * multiplier par 60 rendait « NaN h NaN » sur une vraie instance. `null`
+   * est admis parce qu'une charge JSON peut le porter : `absenceDuration` le
+   * traite comme une durée absente.
    */
-  hours?: string | number;
+  hours?: string | number | null;
   justified?: boolean;
   reasons?: unknown;
 }
@@ -97,7 +99,7 @@ const reasonsLabel = (value: unknown): string =>
  * La durée d'une absence. PRONOTE l'écrit déjà composée (« 2h00 ») : ce
  * texte est rendu tel quel. Un nombre, lui, est bien un nombre d'heures.
  */
-const absenceDuration = (hours: string | number | undefined, language: string): string => {
+const absenceDuration = (hours: string | number | null | undefined, language: string): string => {
   if (hours === undefined || hours === null) return '';
   if (typeof hours === 'number') return formatDuration(hours * 60, language);
   const trimmed = hours.trim();
@@ -173,29 +175,29 @@ export const SPEC: CardSpec<Config> = {
     // refaire ici. `unjustified_absences` n'a pas de section qui lui soit
     // propre — c'est une sous-mesure des absences, on le rattache donc au
     // même filtre qu'« absences ».
-    if (wanted.includes('absences') && ctx.status(ABSENCES) === 'ok') {
-      out.push(
-        listRow({ primary: ctx.t('vie_scolaire.absences'), trailing: ctx.entity(ABSENCES)!.state })
-      );
+    const absences = ctx.entity(ABSENCES);
+    if (wanted.includes('absences') && ctx.status(ABSENCES) === 'ok' && absences) {
+      out.push(listRow({ primary: ctx.t('vie_scolaire.absences'), trailing: absences.state }));
     }
-    if (wanted.includes('absences') && ctx.status(UNJUSTIFIED_ABSENCES) === 'ok') {
+    const unjustified = ctx.entity(UNJUSTIFIED_ABSENCES);
+    if (wanted.includes('absences') && ctx.status(UNJUSTIFIED_ABSENCES) === 'ok' && unjustified) {
       out.push(
         listRow({
           primary: ctx.t('vie_scolaire.unjustified_absences'),
-          trailing: chip(ctx.entity(UNJUSTIFIED_ABSENCES)!.state, 'warn'),
+          trailing: chip(unjustified.state, 'warn'),
         })
       );
     }
-    if (wanted.includes('delays') && ctx.status(DELAYS) === 'ok') {
-      out.push(
-        listRow({ primary: ctx.t('vie_scolaire.delays'), trailing: ctx.entity(DELAYS)!.state })
-      );
+    const delays = ctx.entity(DELAYS);
+    if (wanted.includes('delays') && ctx.status(DELAYS) === 'ok' && delays) {
+      out.push(listRow({ primary: ctx.t('vie_scolaire.delays'), trailing: delays.state }));
     }
-    if (wanted.includes('punishments') && ctx.status(PUNISHMENTS) === 'ok') {
+    const punishments = ctx.entity(PUNISHMENTS);
+    if (wanted.includes('punishments') && ctx.status(PUNISHMENTS) === 'ok' && punishments) {
       out.push(
         listRow({
           primary: ctx.t('vie_scolaire.punishments'),
-          trailing: ctx.entity(PUNISHMENTS)!.state,
+          trailing: punishments.state,
         })
       );
     }
@@ -242,11 +244,16 @@ export const SPEC: CardSpec<Config> = {
       );
       const items = latestFirst<Absence>(sorted, limit);
       if (items.length > 0) {
-        out.push(html`<div class="title">${ctx.t('vie_scolaire.absences')}</div>`);
+        out.push(heading(ctx.sectionLevel, ctx.t('vie_scolaire.absences')));
+        // Les lignes d'une section dans un conteneur `role="list"` : un lecteur
+        // d'écran annonce alors « liste de N éléments » et permet de la sauter
+        // d'un coup, là où des `div` alignés se lisaient comme du texte suivi.
+        const lignes: TemplateResult[] = [];
         for (const a of items) {
           rows++;
-          out.push(
+          lignes.push(
             listRow({
+              role: 'listitem',
               primary: spanLabel(a.from_date, a.to_date, ctx.language, ctx.timeZone) || '—',
               secondary:
                 [absenceDuration(a.hours, ctx.language), reasonsLabel(a.reasons)]
@@ -261,6 +268,7 @@ export const SPEC: CardSpec<Config> = {
             })
           );
         }
+        out.push(html`<div role="list">${lignes}</div>`);
       }
     }
 
@@ -268,11 +276,13 @@ export const SPEC: CardSpec<Config> = {
       const sorted = byDateAscending(listAttr<Delay>(ctx.attr(DELAYS, 'items')), (d) => d.date);
       const items = latestFirst<Delay>(sorted, limit);
       if (items.length > 0) {
-        out.push(html`<div class="title">${ctx.t('vie_scolaire.delays')}</div>`);
+        out.push(heading(ctx.sectionLevel, ctx.t('vie_scolaire.delays')));
+        const lignes: TemplateResult[] = [];
         for (const d of items) {
           rows++;
-          out.push(
+          lignes.push(
             listRow({
+              role: 'listitem',
               primary: stamp(d.date, ctx.language, ctx.timeZone) || '—',
               secondary:
                 [formatDuration(d.minutes, ctx.language), reasonsLabel(d.reasons)]
@@ -290,6 +300,7 @@ export const SPEC: CardSpec<Config> = {
             })
           );
         }
+        out.push(html`<div role="list">${lignes}</div>`);
       }
     }
 
@@ -298,17 +309,20 @@ export const SPEC: CardSpec<Config> = {
       // `schedule`) : rien à trier avant de tronquer.
       const items = latestFirst<Punishment>(ctx.attr(PUNISHMENTS, 'items'), limit);
       if (items.length > 0) {
-        out.push(html`<div class="title">${ctx.t('vie_scolaire.punishments')}</div>`);
+        out.push(heading(ctx.sectionLevel, ctx.t('vie_scolaire.punishments')));
+        const lignes: TemplateResult[] = [];
         for (const p of items) {
           rows++;
-          out.push(
+          lignes.push(
             listRow({
+              role: 'listitem',
               primary: p.nature ?? '—',
               secondary: p.giver ?? undefined,
               trailing: punishmentDuration(p.schedule, ctx.language) || undefined,
             })
           );
         }
+        out.push(html`<div role="list">${lignes}</div>`);
       }
     }
 
