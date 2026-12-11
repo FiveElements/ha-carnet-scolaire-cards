@@ -1,17 +1,27 @@
 import type { CardScope, EntityKey, CarnetCardConfig } from './types';
-import type { HomeAssistant } from './ha-types';
+import type { DeviceRegistryEntry, HomeAssistant } from './ha-types';
 
 export const PLATFORM = 'carnet_scolaire';
 
-/** Un appareil d'enfant est rattaché à un appareil de compte par via_device_id. */
+/**
+ * L'appareil de rattachement : `parent_device_id` pour un appareil enfant
+ * (Home Assistant 2026.9 et suivants), `via_device_id` pour un appareil
+ * ordinaire. Les deux champs s'excluent ; lire l'un sans l'autre ferait
+ * passer un élève pour un compte dès que l'intégration changerait de forme.
+ */
+export function parentOf(device: DeviceRegistryEntry | undefined): string | undefined {
+  return device?.parent_device_id ?? device?.via_device_id ?? undefined;
+}
+
+/** Un appareil d'élève est rattaché à un appareil de compte (voir `parentOf`). */
 export function isChildDevice(hass: HomeAssistant, deviceId: string): boolean {
-  return Boolean(hass.devices[deviceId]?.via_device_id);
+  return Boolean(parentOf(hass.devices[deviceId]));
 }
 
 /**
  * L'appareil réellement porteur des entités de la carte.
- * Une carte de compte suit via_device_id ; l'utilisateur ne configure jamais
- * que le device_id de l'enfant.
+ * Une carte de compte remonte au parent (voir `parentOf`) ; l'utilisateur ne
+ * configure jamais que le device_id de l'enfant.
  */
 export function resolveDevice(
   hass: HomeAssistant,
@@ -21,7 +31,7 @@ export function resolveDevice(
   if (!deviceId) return undefined;
   const device = hass.devices[deviceId];
   if (!device) return undefined;
-  if (scope === 'account') return device.via_device_id ?? device.id;
+  if (scope === 'account') return parentOf(device) ?? device.id;
   return device.id;
 }
 
