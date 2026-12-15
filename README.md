@@ -20,6 +20,8 @@
 
   **Carnet scolaire — Cartes** est un ensemble de **cartes Lovelace personnalisées pour Home Assistant**, conçu pour afficher de manière claire et moderne les données scolaires fournies par l'intégration **[Carnet scolaire](https://github.com/FiveElements/ha-carnet-scolaire)**.
 
+> 🇬🇧 **In English** — Lovelace cards for [Carnet scolaire](https://github.com/FiveElements/ha-carnet-scolaire): display PRONOTE timetable, homework, grades, evaluations, school life and cafeteria menus in Home Assistant. The cards are available in French, Italian, Portuguese and Spanish; the documentation is in French.
+
  Les cartes permettent de transformer ces données en un véritable **tableau de bord scolaire dans Home Assistant**.
 
  Vous pouvez notamment afficher :
