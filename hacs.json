@@ -1,6 +1,5 @@
 {
   "name": "Carnet scolaire — Cartes",
-  "country": ["FR", "IT", "PT", "ES"],
   "homeassistant": "2026.12.2",
   "filename": "carnet-scolaire-cards.js"
 }
